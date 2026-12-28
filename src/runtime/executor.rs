@@ -538,13 +538,9 @@ impl Executor {
         resources: &mut Resources,
         segments: &mut SegmentState,
     ) -> Result<ExecutionOutcome, RuntimeError> {
-        'execution: loop {
-            // Extract context fields as copies (InstructionSlice is Copy).
-            // This avoids borrowing contexts, allowing mutation in match arms.
-            let (instr_slice, pos, on_complete) = match contexts.last() {
-                Some(ctx) => (ctx.instructions, ctx.position, ctx.on_complete),
-                None => break 'execution,
-            };
+        'execution: while let Some(ctx) = contexts.last() {
+            // Copy the fields so the match arms can mutate the context stack.
+            let (instr_slice, pos, on_complete) = (ctx.instructions, ctx.position, ctx.on_complete);
 
             // Check if we've reached end of current context
             if pos >= instr_slice.len() {
