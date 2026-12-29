@@ -2,45 +2,54 @@
 //!
 //! krasm's engines share a decoder, a validator and the operations in `ops/`,
 //! so they agree on any mistake made there. Wasmi shares none of that code. It
-//! runs the module krasm encodes, and must accept it, return the same results
-//! and trap for the same reasons.
+//! decodes the bytes krasm decoded, and must accept them, return the same
+//! results and trap for the same reasons.
 //!
 //! Wasmi can be wrong too: the specification settles a disagreement.
 
 use krasm::parser::instruction::{InstructionKind, SimdOp};
+use krasm::parser::module::Limits;
 use krasm::{RuntimeError, ValidatedModule, Value};
 use wasmi::errors::{ErrorKind, InstantiationError};
-use wasmi::{CompilationMode, Config, Engine, Error, F32, F64, Instance, Module, Nullable, Store, TrapCode, V128, Val};
+use wasmi::{
+    CompilationMode, Config, Engine, Error, F32, F64, Instance, Module, Nullable, Store, StoreLimits,
+    StoreLimitsBuilder, TrapCode, V128, Val,
+};
 
 /// Fuel for instantiation and for each call. Wasmi only runs calls the flat
 /// engine completed within its budget, so running out is rare: this allows ten
 /// units for each of krasm's.
 const FUEL: u64 = 10 * super::BUDGET;
 
+/// Bytes in a page of linear memory (spec 4.2.8).
+const PAGE_SIZE: usize = 65536;
+
 /// A module instantiated on Wasmi.
 pub struct WasmiInstance {
-    store: Store<()>,
+    store: Store<StoreLimits>,
     instance: Instance,
 }
 
 impl WasmiInstance {
-    /// Instantiate `module`, given how it went on the flat engine. `None` if
-    /// there is nothing further to compare: instantiation trapped, or the
-    /// module is one that Wasmi may treat differently.
-    pub fn new(module: &ValidatedModule, flat: Result<(), &RuntimeError>) -> Option<Self> {
+    /// Instantiate `module` from the `bytes` it was decoded from, given how it
+    /// went on the flat engine. `None` if there is nothing further to compare:
+    /// instantiation trapped, or the module is one that Wasmi may treat
+    /// differently.
+    pub fn new(module: &ValidatedModule, bytes: &[u8], flat: Result<(), &RuntimeError>) -> Option<Self> {
         if !module.imports.imports.is_empty() || may_choose_nan(module) {
             return None;
         }
         let engine = Engine::new(&config());
-        let bytes = krasm::encoder::encode(module).expect("a valid module encodes");
-        let module = match Module::new(&engine, &bytes) {
+        let limits = store_limits(module);
+        let module = match Module::new(&engine, bytes) {
             Ok(module) => module,
             Err(error) => match error.kind() {
                 ErrorKind::Translation(_) | ErrorKind::ImplementationLimits(_) => return None,
                 _ => panic!("Wasmi rejects a module krasm validated: {error}"),
             },
         };
-        let mut store = Store::new(&engine, ());
+        let mut store = Store::new(&engine, limits);
+        store.limiter(|limits| limits);
         store.set_fuel(FUEL).expect("fuel is metered");
         match (flat, Instance::new(&mut store, &module, &[])) {
             (Ok(()), Ok(instance)) => Some(WasmiInstance { store, instance }),
@@ -92,6 +101,22 @@ fn config() -> Config {
         // Translate up front, so Wasmi's own limits show before any call.
         .compilation_mode(CompilationMode::Eager);
     config
+}
+
+/// Growth limits for the store: a target may give `module` lower maximums than
+/// its bytes declare. Wasmi applies the declared ones itself.
+fn store_limits(module: &ValidatedModule) -> StoreLimits {
+    let pages = largest_maximum(module.memory.memory.iter().map(|memory| &memory.limits));
+    let elements = largest_maximum(module.table.tables.iter().map(|table| &table.limits));
+    StoreLimitsBuilder::new()
+        .memory_size(pages * PAGE_SIZE)
+        .table_elements(elements)
+        .build()
+}
+
+fn largest_maximum<'a>(limits: impl Iterator<Item = &'a Limits>) -> usize {
+    let maximums = limits.map(|limits| limits.max.unwrap_or(u32::MAX));
+    maximums.max().unwrap_or(0) as usize
 }
 
 /// Whether `module` holds an operation whose NaN results the specification

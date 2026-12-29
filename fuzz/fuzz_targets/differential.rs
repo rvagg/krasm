@@ -21,8 +21,9 @@ use wasmi_engine::WasmiInstance;
 const BUDGET: u64 = 100_000;
 
 /// Invoke every exported function on every engine with `args(params)` and
-/// panic on any difference in results or trap kinds.
-pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueType]) -> Vec<Value>) {
+/// panic on any difference in results or trap kinds. `bytes` is the binary
+/// `module` was decoded from; only its limits may have been tightened since.
+pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl FnMut(&[ValueType]) -> Vec<Value>) {
     let mut stores = [EngineKind::Structured, EngineKind::Flat].map(|engine| {
         let mut store = Store::new();
         store.set_engine(engine);
@@ -36,12 +37,12 @@ pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueTyp
         (Ok(s), Ok(f)) => (s, f),
         (Err(s), Err(f)) => {
             assert_same_trap(&s, &f, "instantiation");
-            WasmiInstance::new(module, Err(&f));
+            WasmiInstance::new(module, bytes, Err(&f));
             return;
         }
         (s, f) => panic!("engines disagree on instantiation: structured {s:?}, flat {f:?}"),
     };
-    let mut wasmi = WasmiInstance::new(module, Ok(()));
+    let mut wasmi = WasmiInstance::new(module, bytes, Ok(()));
     #[cfg(feature = "instruction-profile")]
     let mut oracle = budget::Oracle::new(module);
 

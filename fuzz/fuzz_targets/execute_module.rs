@@ -106,7 +106,7 @@ fuzz_target!(|data: &[u8]| {
     // accept everything the binary decoder validated.
     let module = ValidatedModule::new(module).expect("decoder and module validation agree");
     let mut arg_data = &data[split_point..];
-    differential::compare_engines(&module, |params| {
+    differential::compare_engines(&module, wasm_data, |params| {
         params.iter().map(|typ| generate_value(typ, &mut arg_data)).collect()
     });
 });

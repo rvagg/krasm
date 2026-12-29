@@ -395,13 +395,13 @@ fuzz_target!(|data: &[u8]| {
     let wasm_bytes = generate_module(&config);
 
     // Parse and execute
-    let mut reader = Reader::new(wasm_bytes);
+    let mut reader = Reader::new(wasm_bytes.clone());
     let module = match parser::parse(&HashMap::new(), "fuzz", &mut reader) {
         Ok(m) => m,
         Err(_) => return, // Generated module was invalid (shouldn't happen often)
     };
 
-    differential::compare_engines(&module, |params| {
+    differential::compare_engines(&module, &wasm_bytes, |params| {
         (params.iter().enumerate())
             .map(|(i, param_type)| {
                 let arg = config.args.get(i).copied().unwrap_or(0);

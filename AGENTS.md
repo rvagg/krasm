@@ -307,10 +307,11 @@ is also replayed under exactly the budget its profile counts, which must
 complete, and one fewer, which must exhaust. A crash found by fuzzing
 becomes a regression file before it becomes a fix.
 
-krasm's engines share the decoder, validator and `ops/`, so only Wasmi can
-catch a mistake there. It is a dependency of the fuzz crate alone. Modules with
-imports, or with float arithmetic whose NaN bits the spec leaves open, run on
-krasm's engines only. When Wasmi disagrees, the spec decides which is wrong.
+krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
+decodes the same bytes itself, can catch a mistake there. It is a dependency of
+the fuzz crate alone. Modules with imports, or with float arithmetic whose NaN
+bits the spec leaves open, run on krasm's engines only. When Wasmi disagrees,
+the spec decides which is wrong.
 
 ## Performance
 
