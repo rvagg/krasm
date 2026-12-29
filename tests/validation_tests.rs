@@ -55,3 +55,17 @@ fn module_validation_limits_declared_locals() {
         Err(ValidationError::TooManyLocals)
     ));
 }
+
+#[test]
+fn module_validation_requires_constant_expressions_to_end() {
+    use krasm::ValidationError;
+
+    let mut module = (krasm::wat::parse("(module (global i32 (i32.const 1)))").unwrap())
+        .into_inner()
+        .unwrap();
+    module.globals.globals[0].init.pop();
+    assert!(matches!(
+        ValidatedModule::new(module),
+        Err(ValidationError::UnexpectedEndOfFunction)
+    ));
+}

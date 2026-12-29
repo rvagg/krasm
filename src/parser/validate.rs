@@ -333,6 +333,10 @@ impl Validator for ConstantExpressionValidator<'_> {
     fn ended(&mut self) -> bool {
         self.has_end
     }
+
+    fn finalise(&mut self) -> Result<(), ValidationError> {
+        (self.has_end.then_some(())).ok_or(ValidationError::UnexpectedEndOfFunction)
+    }
 }
 
 #[derive(PartialEq, Debug, Clone)]
