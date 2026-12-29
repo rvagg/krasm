@@ -607,6 +607,10 @@ fn read_section_code(
             }
         })?;
 
+        // The declared size covers the code exactly (spec 5.5.13).
+        if bytes.pos() > end_pos {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "section size mismatch").into());
+        }
         if bytes.pos() < end_pos {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected end of section or function").into());
         }
