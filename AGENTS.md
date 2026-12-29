@@ -202,8 +202,8 @@ Standing defences, which changes must preserve:
   (`WasiContextBuilder`). Unimplemented calls return `NOSYS`, never a
   partial result.
 - Every parser and both engines are fuzzed (`fuzz/`). The execution fuzzers
-  run every export on both engines and fail on any difference in result or
-  trap kind, with debug assertions on.
+  run every export on both engines and on Wasmi, and fail on any difference in
+  result or trap kind, with debug assertions on.
 - Dependencies are few and pinned by `Cargo.lock`. Dependabot groups minor
   and patch bumps; the depsound workflow reviews manifest changes on every
   PR. A new runtime dependency needs a sentence in the PR saying why the
@@ -276,7 +276,7 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | `tests/instruction_budget_tests.rs` | Hand-counted budgets complete at N and exhaust at N-1 |
 | `tests/instruction_profile_tests.rs` | Dispatch counts, behind `instruction-profile` |
 | `tests/wasi_tests.rs` | WASI calls against isolated temporary directories, both engines |
-| `fuzz/` | No panics in parsers; engines agree on every result and trap |
+| `fuzz/` | No panics in parsers; both engines and Wasmi agree on every result and trap |
 
 Fixtures:
 
@@ -306,6 +306,11 @@ frame check. With `--features instruction-profile`, each completed flat call
 is also replayed under exactly the budget its profile counts, which must
 complete, and one fewer, which must exhaust. A crash found by fuzzing
 becomes a regression file before it becomes a fix.
+
+krasm's engines share the decoder, validator and `ops/`, so only Wasmi can
+catch a mistake there. It is a dependency of the fuzz crate alone. Modules with
+imports, or with float arithmetic whose NaN bits the spec leaves open, run on
+krasm's engines only. When Wasmi disagrees, the spec decides which is wrong.
 
 ## Performance
 

@@ -1,22 +1,26 @@
-//! Differential execution: run a module's exports on both engines and require
-//! the same outcome from each.
+//! Differential execution: run a module's exports on both engines, and on
+//! Wasmi, and require the same outcome from each.
 //!
 //! The structured engine executes tagged values and checks their types as it
 //! goes; the flat engine trusts validation and the typed compiler. Agreement
 //! on every result and trap is evidence that the flat engine's assumptions
-//! hold, including the shared instruction signature tables.
+//! hold, including the shared instruction signature tables. Wasmi checks what
+//! the two have in common (see [`wasmi_engine`]).
 //!
 //! With `instruction-profile`, each flat call is also checked against the
 //! budget it should need: exactly the ops the profile counts.
 
+mod wasmi_engine;
+
 use krasm::parser::module::{ExportIndex, ValueType};
 use krasm::{EngineKind, RuntimeError, Store, ValidatedModule, Value};
+use wasmi_engine::WasmiInstance;
 
 /// Instruction budget per call. The engines count different units, so they
 /// exhaust at different points; comparison stops at the first exhaustion.
 const BUDGET: u64 = 100_000;
 
-/// Invoke every exported function on both engines with `args(params)` and
+/// Invoke every exported function on every engine with `args(params)` and
 /// panic on any difference in results or trap kinds.
 pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueType]) -> Vec<Value>) {
     let mut stores = [EngineKind::Structured, EngineKind::Flat].map(|engine| {
@@ -30,9 +34,14 @@ pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueTyp
         flat.create_instance(module, None),
     ) {
         (Ok(s), Ok(f)) => (s, f),
-        (Err(s), Err(f)) => return assert_same_trap(&s, &f, "instantiation"),
+        (Err(s), Err(f)) => {
+            assert_same_trap(&s, &f, "instantiation");
+            WasmiInstance::new(module, Err(&f));
+            return;
+        }
         (s, f) => panic!("engines disagree on instantiation: structured {s:?}, flat {f:?}"),
     };
+    let mut wasmi = WasmiInstance::new(module, Ok(()));
     #[cfg(feature = "instruction-profile")]
     let mut oracle = budget::Oracle::new(module);
 
@@ -50,7 +59,7 @@ pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueTyp
         let f = flat.invoke_export(flat_id, &export.name, args.clone(), Some(BUDGET));
         #[cfg(feature = "instruction-profile")]
         if !exhausted(&f) {
-            oracle.check(&export.name, args, &f, budget::executed(flat, flat_id) - before);
+            oracle.check(&export.name, args.clone(), &f, budget::executed(flat, flat_id) - before);
         }
         match (&s, &f) {
             // Exhaustion depends on how each engine counts; state may differ after it.
@@ -63,6 +72,7 @@ pub fn compare_engines(module: &ValidatedModule, mut args: impl FnMut(&[ValueTyp
             (Err(s), Err(f)) => assert_same_trap(s, f, &export.name),
             _ => panic!("engines disagree on {}: structured {s:?}, flat {f:?}", export.name),
         }
+        wasmi = wasmi.and_then(|wasmi| wasmi.check(&export.name, &args, &f));
     }
 }
 

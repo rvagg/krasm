@@ -11,6 +11,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
+# An independent runtime to compare results with. Its portable dispatch is a
+# loop: the default relies on tail calls, which a debug-assertions build may
+# compile to calls that exhaust the host stack.
+wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "simd", "portable-dispatch"] }
 
 [dependencies.krasm]
 path = ".."
