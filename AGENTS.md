@@ -154,9 +154,17 @@ Operands and locals live on one shared stack of untagged 64-bit words. A
 all-zero words. Each op has its own handler; in optimised x86-64 builds a
 handler ends by calling the next op's handler in tail position, which
 compiles to a jump, so every op dispatches from its own predicted branch.
-Elsewhere, and in debug builds, handlers return to a loop, the trampoline.
+Elsewhere, under Miri and in debug builds, handlers return to a loop, the
+trampoline.
 `KRASM_TRAMPOLINE=1` at build time forces the loop for comparison, and
 `scripts/check_dispatch.py` verifies that a release binary really tail-calls.
+
+That jump is an optimisation and nothing may rely on it. Under Cargo's default
+release settings, which krasm gets as a dependency, some handlers call the next
+and leave a frame on the host's stack. Every branch, call and return therefore
+checks how far the host's stack has grown, and `Op::CheckHostStack` does so in
+long code without any; past an allowance, handlers return to the loop. An op
+that moves `pc` anywhere but to the next op needs the same check.
 
 The instruction budget is charged per run of straight-line ops where control
 lands, not per op. Budgets count engine operations, not portable fuel, so
@@ -168,14 +176,16 @@ across the suspension, so host functions can re-enter the store.
 
 ### Where unsafe lives
 
-`unsafe` is confined to the flat executor's word stack (`flat_executor/`)
-and the structured engine's instruction slice (`executor.rs`). Linear memory
+`unsafe` is confined to the flat executor (`flat_executor/`), for its word
+stack and one assembly instruction that reads the host's stack pointer, and
+to the structured engine's instruction slice (`executor.rs`). Linear memory
 and tables are fully bounds-checked safe Rust. Every unsafe function states
 its contract under `# Safety`; every unsafe block that does more than
 discharge such a contract carries a `SAFETY:` comment naming the invariant
 it relies on and who upholds it. The flat executor's tests run under Miri
-with both Stacked and Tree Borrows (`./check.sh -m`). New unsafe outside
-these files needs a reason in the PR and the same evidence.
+with both Stacked and Tree Borrows (`./check.sh -m`), always through the
+loop, as Miri can't run assembly. New unsafe outside these files needs a
+reason in the PR and the same evidence.
 
 ## Security
 
@@ -195,8 +205,9 @@ Standing defences, which changes must preserve:
   maximum. Tables likewise.
 - Execution is bounded three ways: an optional instruction budget per
   `invoke_export`, a byte-limited stack (`Store::set_stack_limit`), and a
-  call-depth backstop. Deep recursion in the guest cannot overflow the
-  host's stack.
+  call-depth backstop. Neither deep recursion nor a long loop in the guest can
+  overflow the host's stack, whether or not the optimiser compiles the flat
+  engine's tail calls to jumps.
 - WASI exposes only preopened directories. Paths are canonicalised against
   the preopen before use. Open file descriptors and iovec counts are capped
   (`WasiContextBuilder`). Unimplemented calls return `NOSYS`, never a
@@ -232,10 +243,10 @@ beyond what the test shows.
 3. Run the focused test, then `./check.sh`. It must pass before the work is
    called done. It runs fmt, clippy with `-D warnings` on all targets and
    features in debug and release, rustdoc with `-D warnings`, every test
-   suite in debug, release and each feature set, the dispatch check, the
-   profiling scripts' own tests, the SIMD CommP example and the WASI
-   example programs. Prerequisites: stable Rust with the `wasm32-wasip1`
-   target, Node.js and npm, Python 3.12+.
+   suite in debug, release and each feature set, the dispatch check, the host
+   stack tests as a dependency is built, the profiling scripts' own tests,
+   the SIMD CommP example and the WASI example programs. Prerequisites: stable
+   Rust with the `wasm32-wasip1` target, Node.js and npm, Python 3.12+.
 4. Both engines, always. An instruction, trap or host-boundary behaviour
    that lands in one engine lands in the other in the same change, with the
    pure operation in `ops/` shared between them.
@@ -273,6 +284,7 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | `tests/encoder_tests.rs` | Encode -> parse -> encode is byte-stable |
 | `tests/validation_tests.rs` | The decoder's inline validation and `ValidatedModule::new` agree |
 | `tests/host_boundary_tests.rs` | Signature and value checks where calls leave validated code |
+| `tests/host_stack_tests.rs` | Long loops, long code and deep recursion run in bounded host stack; `--profile embedder` builds the handlers that call |
 | `tests/instruction_budget_tests.rs` | Hand-counted budgets complete at N and exhaust at N-1 |
 | `tests/instruction_profile_tests.rs` | Dispatch counts, behind `instruction-profile` |
 | `tests/wasi_tests.rs` | WASI calls against isolated temporary directories, both engines |

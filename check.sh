@@ -101,6 +101,9 @@ RELEASE_KRASM=$(cargo build --release --bin krasm --message-format=json-render-d
     python3 -c 'import json, sys; print(*(m["executable"] for m in map(json.loads, sys.stdin) if m.get("executable")))')
 python3 -B scripts/check_dispatch.py "$RELEASE_KRASM"
 
+echo -e "\n=== Checking host stack use when built as a dependency ==="
+cargo test --profile embedder --test host_stack_tests
+
 echo -e "\n=== Checking instruction profiling ==="
 cargo test --features instruction-profile
 python3 -B -m unittest discover -s scripts -p '*_test.py'

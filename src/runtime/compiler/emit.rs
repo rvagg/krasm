@@ -2,11 +2,16 @@
 //!
 //! Lowering hands the [`Emitter`] one op at a time and learns where each
 //! landed. Branches to a block end are emitted before the end is known, so
-//! their targets are patched once it is. Finishing meters the runs (see
+//! their targets are patched once it is. An [`Op::CheckHostStack`] goes in at
+//! a fixed interval. Finishing meters the runs (see
 //! [`crate::runtime::bytecode`]).
 
 use super::{Result, invalid};
 use crate::runtime::bytecode::Op;
+
+/// How often an op is an [`Op::CheckHostStack`]. Between two, a handler that
+/// calls its successor can hold a few hundred bytes of host stack for each op.
+const HOST_STACK_CHECK_INTERVAL: usize = 512;
 
 /// A branch target written before its position was known: entry `entry` of
 /// the op at `op`, in [`Op::targets`] order.
@@ -26,8 +31,12 @@ impl Emitter {
         self.ops.len() as u32
     }
 
-    /// Append an op and return its position.
+    /// Append an op, after a host stack check if one is due, and return the
+    /// op's position. A branch to the position before it lands on the check.
     pub(super) fn emit(&mut self, op: Op) -> usize {
+        if (self.ops.len() + 1).is_multiple_of(HOST_STACK_CHECK_INTERVAL) {
+            self.ops.push(Op::CheckHostStack);
+        }
         self.ops.push(op);
         self.ops.len() - 1
     }

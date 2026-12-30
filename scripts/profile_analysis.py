@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 
 # Calls leave the function, so, like ops that exit a run, they end the
-# sequences mined for fusion. Both are counted in totals.
+# sequences mined for fusion. So does an op of no weight, the executor's own
+# bookkeeping. All are counted in totals.
 CALLS = {"Call", "CallIndirect"}
-BARRIERS = "ops that exit a run, calls, and branch targets"
+BARRIERS = "ops that exit a run, calls, ops of no weight, and branch targets"
 LOCAL_OPS = {"LocalGet", "LocalSet", "LocalTee"}
 
 
@@ -31,12 +32,12 @@ def validate_profile(profile):
 def valid_op(op):
     targets = op.get("targets")
     return (isinstance(op.get("opcode"), str) and type(op.get("exits")) is bool
-            and type(op.get("weight")) is int and op["weight"] > 0
+            and type(op.get("weight")) is int and op["weight"] >= 0
             and isinstance(targets, list) and all(type(pc) is int for pc in targets))
 
 
 def barrier(op):
-    return op["exits"] or op["opcode"] in CALLS
+    return op["exits"] or op["opcode"] in CALLS or op["weight"] == 0
 
 
 def regions(ops):

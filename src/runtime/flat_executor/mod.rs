@@ -35,6 +35,22 @@
 //! handler in tail position, which compiles to a jump: every op dispatches
 //! from its own branch, which the processor predicts from the ops before it.
 //!
+//! Rust doesn't promise that jump. Where the optimiser makes it a call, as it
+//! does for some handlers under Cargo's default release settings, each op
+//! leaves a frame on the host's stack, and a long loop would overflow it:
+//!
+//! ```text
+//! jump:  op 1 -> op 2 -> op 3        each replaces the last
+//! call:  op 1 ( op 2 ( op 3 ( ...    none has returned
+//! ```
+//!
+//! So each branch, call and return compares the host's stack pointer with where
+//! it began, and once it has moved [`HOST_STACK_ALLOWANCE`] the handlers all
+//! return to [`Machine::drive`], which carries on from the same place. Code
+//! that goes on without any of those meets an [`Op::CheckHostStack`] at least
+//! every few hundred ops. Where every handler jumps, the stack pointer stays
+//! put and the comparison is never true.
+//!
 //! A call copies nothing: the caller's arguments, on top of its operands,
 //! become the callee's parameters, so the callee's `fp` is `sp` less its
 //! parameter words. A return copies the results down to `fp` and leaves `sp`
@@ -617,8 +633,9 @@ impl FlatExecutor {
             code: func.code.as_ptr(),
             base,
             outcome: None,
-            #[cfg(any(trampoline, debug_assertions))]
             next: None,
+            #[cfg(not(any(trampoline, debug_assertions)))]
+            host_stack_limit: 0,
             #[cfg(feature = "instruction-profile")]
             instruction_counts,
         };
@@ -668,9 +685,9 @@ pub(crate) fn thread(ops: Vec<Op>) -> Box<[Slot]> {
 /// calling the next in tail position, compiled as a jump, so every op
 /// dispatches from its own branch. Unoptimised builds keep those calls, and
 /// debug assertions keep some handlers' stack buffers address-taken, which
-/// rules the jump out; there, on architectures other than x86-64, or with
-/// `KRASM_TRAMPOLINE=1` at build time, handlers return to [`Machine::drive`]
-/// instead.
+/// rules the jump out; there, on architectures other than x86-64, under Miri,
+/// or with `KRASM_TRAMPOLINE=1` at build time, every handler returns to
+/// [`Machine::drive`] instead.
 type Handler = unsafe fn(
     &mut Machine<'_, '_>,
     *const Slot,
@@ -679,8 +696,26 @@ type Handler = unsafe fn(
     Option<NonNull<Memory>>,
 ) -> Result<(), Box<RuntimeError>>;
 
-/// The registers between handlers, where handlers return to a loop.
-#[cfg(any(trampoline, debug_assertions))]
+/// Host stack that handlers may hold between them before they return to
+/// [`Machine::drive`]. With the ops between two [`Op::CheckHostStack`]s, an
+/// activation stays within a few hundred kilobytes.
+#[cfg(not(any(trampoline, debug_assertions)))]
+const HOST_STACK_ALLOWANCE: usize = 64 * 1024;
+
+/// The host's stack pointer, which moves down as the stack grows. `build.rs`
+/// allows tail calls on x86-64 alone.
+#[cfg(not(any(trampoline, debug_assertions)))]
+#[inline(always)]
+fn host_stack_pointer() -> usize {
+    let pointer: usize;
+    // SAFETY: copies a register, and touches neither memory nor the stack.
+    unsafe {
+        std::arch::asm!("mov {}, rsp", out(reg) pointer, options(nomem, nostack, preserves_flags));
+    }
+    pointer
+}
+
+/// The registers between handlers, when one returns to [`Machine::drive`].
 #[derive(Clone, Copy)]
 struct Registers {
     pc: *const Slot,
@@ -709,18 +744,28 @@ struct Machine<'r, 'c> {
     base: *mut Word,
     /// Set by the handler that completes or suspends the activation.
     outcome: Option<ExecutionOutcome>,
-    /// The registers for the next handler, while one is due.
-    #[cfg(any(trampoline, debug_assertions))]
+    /// The registers for the next handler, when one is due from
+    /// [`Machine::drive`].
     next: Option<Registers>,
+    /// Handlers return to [`Machine::drive`] with the host's stack pointer
+    /// below this.
+    #[cfg(not(any(trampoline, debug_assertions)))]
+    host_stack_limit: usize,
     #[cfg(feature = "instruction-profile")]
     instruction_counts: &'r mut Option<Vec<Vec<u64>>>,
 }
 
 impl Machine<'_, '_> {
+    /// Run handlers until the activation completes or suspends.
+    ///
+    /// A handler returns here with its successor's registers in `next`, a
+    /// trampoline, or with none once the activation stops. Where handlers
+    /// dispatch by tail call, one returns with a successor only to give back
+    /// host stack.
+    ///
     /// # Safety
     /// `pc` must point into the current function's code, and the registers
     /// must describe the current frame (see [`FlatExecutor::run`]).
-    #[cfg(not(any(trampoline, debug_assertions)))]
     unsafe fn drive(
         &mut self,
         pc: *const Slot,
@@ -728,22 +773,10 @@ impl Machine<'_, '_> {
         fp: *mut Word,
         memory: Option<NonNull<Memory>>,
     ) -> Result<(), Box<RuntimeError>> {
-        unsafe { ((*pc).handler)(self, pc, sp, fp, memory) }
-    }
-
-    /// The trampoline: each handler leaves its successor's registers in
-    /// `next` and returns, and this loop calls it.
-    ///
-    /// # Safety
-    /// As the tail-dispatching `drive`.
-    #[cfg(any(trampoline, debug_assertions))]
-    unsafe fn drive(
-        &mut self,
-        pc: *const Slot,
-        sp: *mut Word,
-        fp: *mut Word,
-        memory: Option<NonNull<Memory>>,
-    ) -> Result<(), Box<RuntimeError>> {
+        #[cfg(not(any(trampoline, debug_assertions)))]
+        {
+            self.host_stack_limit = host_stack_pointer().saturating_sub(HOST_STACK_ALLOWANCE);
+        }
         self.next = Some(Registers { pc, sp, fp });
         while let Some(Registers { pc, sp, fp }) = self.next.take() {
             unsafe { ((*pc).handler)(self, pc, sp, fp, memory)? };
@@ -796,6 +829,18 @@ macro_rules! handlers {
                             }
                             *machine.budget -= cost;
                         }};
+                    }
+
+                    // Go by way of `Machine::drive` if handlers hold too much of the
+                    // host's stack. The registers must be ready for the next op.
+                    macro_rules! check_host_stack {
+                        () => {
+                            #[cfg(not(any(trampoline, debug_assertions)))]
+                            if host_stack_pointer() < machine.host_stack_limit {
+                                machine.next = Some(Registers { pc: $pc, sp: $sp, fp: $fp });
+                                return Ok(());
+                            }
+                        };
                     }
 
                     // Word index of a stack pointer.
@@ -905,6 +950,7 @@ macro_rules! handlers {
                             }
                             $sp = dest.add($d arity as usize);
                             $pc = machine.code.add($d target as usize);
+                            check_host_stack!();
                         }};
                     }
 
@@ -944,6 +990,7 @@ macro_rules! handlers {
                             machine.func_idx = local_idx;
                             machine.code = callee.code.as_ptr();
                             $pc = machine.code;
+                            check_host_stack!();
                         }};
                     }
 
@@ -992,6 +1039,7 @@ macro_rules! handlers {
                             let start = machine.stack.as_mut_ptr();
                             $fp = start.add(frame.fp);
                             machine.base = start.add(frame.base);
+                            check_host_stack!();
                         }};
                     }
 
@@ -1662,6 +1710,10 @@ handlers! {
     // `return` can leave operands beneath its results; validation
     // guarantees the function's final `end` leaves exactly them.
     Op::Return | Op::End => return_to_caller!(),
+    Op::CheckHostStack => {
+        pc = pc.add(1);
+        check_host_stack!();
+    },
     Op::Nop => {
         pc = pc.add(1);
     },

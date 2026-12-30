@@ -35,6 +35,27 @@ fn assert_count(store: &mut Store, id: usize, name: &str, args: &[Value], expect
 }
 
 #[test]
+fn host_stack_checks_in_long_code_cost_nothing() {
+    // The compiler puts a check at op 511, which these lengths move through
+    // the code, from after the loop to its first op to before it.
+    for nops in 495..=515 {
+        let source = format!(
+            r#"(module (func (export "run") (param $n i32) (result i32) (local $i i32)
+                 {}
+                 (loop $again
+                   (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                   (br_if $again (i32.lt_u (local.get $i) (local.get $n))))
+                 (local.get $i)))"#,
+            "nop ".repeat(nops)
+        );
+        let (mut store, id) = flat(&source);
+        // Each iteration is 8 ops; the final local.get and end follow.
+        let count = nops as u64 + 3 * 8 + 2;
+        assert_count(&mut store, id, "run", &[Value::I32(3)], &[Value::I32(3)], count);
+    }
+}
+
+#[test]
 fn loops_cost_their_entry_and_each_iteration() {
     // Entry run: the exit test (4). Each iteration falls
     // through the br_if (5) and branches back to the test (4); leaving

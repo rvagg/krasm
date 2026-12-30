@@ -1,10 +1,10 @@
 """Check that a release krasm binary's flat executor dispatches by jump.
 
 Each handler must end by calling the next in tail position, which the optimiser
-compiles to an indirect jump. A handler that calls its successor instead grows
-the native stack on every op it executes, and a long loop overflows it. The
-only indirect calls a handler may make are to external functions, such as libm,
-whose addresses come from the global offset table.
+compiles to an indirect jump. A handler that calls its successor instead holds
+native stack until the executor notices and returns to its loop, which is
+slower. The only indirect calls a handler may make are to external functions,
+such as libm, whose addresses come from the global offset table.
 
 Handlers are found by symbol name, so the binary must keep its symbols. The
 check reads x86-64 disassembly from `objdump` and skips other architectures.

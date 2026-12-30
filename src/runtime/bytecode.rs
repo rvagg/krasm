@@ -600,6 +600,9 @@ pub enum Op {
     Nop,
     /// End of function. The executor stops when it reaches this.
     End,
+    /// Keep the executor's use of the host's stack bounded in code that goes on
+    /// without a branch or call. The guest can't observe it.
+    CheckHostStack,
 
     /// Unreachable trap.
     Unreachable,
@@ -689,9 +692,12 @@ impl Op {
     }
 
     /// Instruction budget units the op is charged: the ops of the unfused
-    /// lowering it stands for.
+    /// lowering it stands for. The executor's own bookkeeping is free.
     pub fn weight(&self) -> u32 {
-        1
+        match self {
+            Op::CheckHostStack => 0,
+            _ => 1,
+        }
     }
 
     /// The targets the op can branch to, in order: a `br_table`'s entries,
@@ -1234,6 +1240,7 @@ impl fmt::Display for Op {
             Op::Return => write!(f, "return"),
             Op::Nop => write!(f, "nop"),
             Op::End => write!(f, "end"),
+            Op::CheckHostStack => write!(f, "check_host_stack"),
             Op::Unreachable => write!(f, "unreachable"),
             Op::Drop => write!(f, "drop"),
             Op::DropV128 => write!(f, "drop.v128"),

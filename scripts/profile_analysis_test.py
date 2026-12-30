@@ -7,8 +7,8 @@ from profile_analysis import aggregate, mine, pattern, regions
 EXITS = {"Br", "BrIf", "BrTable", "Return", "End", "Unreachable"}
 
 
-def op(name, immediate=None, targets=()):
-    value = {"opcode": name, "exits": name in EXITS, "weight": 1, "targets": list(targets)}
+def op(name, immediate=None, targets=(), weight=1):
+    value = {"opcode": name, "exits": name in EXITS, "weight": weight, "targets": list(targets)}
     if immediate is not None:
         value["immediates"] = immediate
     return value
@@ -35,6 +35,13 @@ class SequenceAnalysisTests(unittest.TestCase):
         self.assertEqual(set(patterns), {("I32Const", "Drop")})
         self.assertEqual(patterns[("I32Const", "Drop")]["executions"], 240)
         self.assertEqual(list(regions([op("BrTable", targets=[2, 4])] + [op("Nop")] * 5)), [(1, 2), (2, 4), (4, 6)])
+
+    def test_free_ops_count_as_dispatches_and_break_sequences(self):
+        pair = [op("I32Const", 0), op("Drop")]
+        total, patterns = mine(profile([*pair, op("CheckHostStack", weight=0), *pair], [100] * 5), False)
+        self.assertEqual(total, 500)
+        self.assertEqual(set(patterns), {("I32Const", "Drop")})
+        self.assertEqual(patterns[("I32Const", "Drop")]["executions"], 200)
 
     def test_trapped_prefix_does_not_count_unreached_suffix(self):
         ops = [op("I32Const", 10), op("LocalGet", {"index": 0}), op("I32DivU"), op("I32Const", 1), op("I32Add")]
