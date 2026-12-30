@@ -40,16 +40,29 @@ use krasm::parser::module::FunctionBody;
 /// The most locals a function may declare, in krasm and in Wasmi.
 const MAX_LOCALS: u64 = 50_000;
 
+/// The most bytes that krasm lets a function body take.
+const MAX_BODY: usize = 7_654_321;
+
+/// More bytes than one replacement adds, which is at most 34, or than declaring
+/// [`SCRATCH`] does.
+const MAX_ADDED: usize = 40;
+
 /// The locals that hold `x` (see the module docs), each a count and a type. A
 /// local has one type, so `f32`, `f64` and the SIMD shapes need one each. A
 /// function that needs any of them gets all three: working out which would take
 /// more code, to save locals that few functions could run out of.
 const SCRATCH: [[u8; 2]; 3] = [[1, 0x7d], [1, 0x7c], [1, 0x7b]];
 
-/// Whether every function that needs [`SCRATCH`] can declare it.
+/// Whether every function that [`code_section`] rewrites stays within
+/// [`MAX_LOCALS`] and [`MAX_BODY`].
 pub fn has_room(module: &Module) -> bool {
     let mut bodies = module.code.code.iter().filter(|body| chooses_nan(body));
-    bodies.all(|body| body.locals.len() + SCRATCH.len() as u64 <= MAX_LOCALS)
+    bodies.all(|body| {
+        let instructions = body.body.flatten();
+        let replacements = instructions.iter().filter(|i| nan_shape(&i.kind).is_some()).count();
+        let size = (body.position.end - body.position.start) as usize;
+        body.locals.len() + SCRATCH.len() as u64 <= MAX_LOCALS && size + (replacements + 1) * MAX_ADDED <= MAX_BODY
+    })
 }
 
 /// The contents of the code section (spec 5.5.13) with every computed NaN made

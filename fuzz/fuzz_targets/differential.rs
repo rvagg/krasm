@@ -56,6 +56,8 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
     };
     let mut wasmi = WasmiInstance::new(&module, &bytes, Ok(()));
     // The memories, tables and globals that every engine holds after a call.
+    // One with several names is compared by each, as an engine could be wrong
+    // about what any of them refers to.
     let compare_state = |structured: &Store, flat: &Store, wasmi: Option<&WasmiInstance>, after: &str| {
         for export in &module.exports.exports {
             let name = &export.name;

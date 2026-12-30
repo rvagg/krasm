@@ -19,14 +19,21 @@ const HEADER: usize = 8;
 const EXPORT_SECTION: u8 = 7;
 const CODE_SECTION: u8 = 10;
 
-/// `module` and its `bytes`, ready to compare. `None` if a function has no room
-/// for the locals that [`nan`] needs.
+/// The most exports to give a module. An engine may refuse more than 1,000,000,
+/// and krasm finds each by a linear search, after every call.
+const MAX_EXPORTS: usize = 1_000;
+
+/// `module` and its `bytes`, ready to compare. `None` if the edits would take it
+/// past a limit.
 pub fn prepare<'a>(module: &ValidatedModule, bytes: &'a [u8]) -> Option<(ValidatedModule, Cow<'a, [u8]>)> {
     if !nan::has_room(module) {
         return None;
     }
     let code = nan::code_section(module, bytes);
     let exports = state::missing_exports(module);
+    if !exports.is_empty() && module.exports.exports.len() + exports.len() > MAX_EXPORTS {
+        return None;
+    }
     if code.is_none() && exports.is_empty() {
         return Some((module.clone(), Cow::Borrowed(bytes)));
     }
