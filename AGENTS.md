@@ -309,9 +309,10 @@ becomes a regression file before it becomes a fix.
 
 krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
 decodes the same bytes itself, can catch a mistake there. It is a dependency of
-the fuzz crate alone. Modules with imports, or with float arithmetic whose NaN
-bits the spec leaves open, run on krasm's engines only. When Wasmi disagrees,
-the spec decides which is wrong.
+the fuzz crate alone. The spec lets float arithmetic return any of several NaNs,
+so the execution targets first add code to the module that makes each NaN
+canonical. Modules with imports run on krasm's engines only. When Wasmi
+disagrees, the spec decides which is wrong.
 
 ## Performance
 

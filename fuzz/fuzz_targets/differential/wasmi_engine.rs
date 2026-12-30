@@ -7,7 +7,6 @@
 //!
 //! Wasmi can be wrong too: the specification settles a disagreement.
 
-use krasm::parser::instruction::{InstructionKind, SimdOp};
 use krasm::parser::module::Limits;
 use krasm::{RuntimeError, ValidatedModule, Value};
 use wasmi::errors::{ErrorKind, InstantiationError};
@@ -36,7 +35,7 @@ impl WasmiInstance {
     /// instantiation trapped, or the module is one that Wasmi may treat
     /// differently.
     pub fn new(module: &ValidatedModule, bytes: &[u8], flat: Result<(), &RuntimeError>) -> Option<Self> {
-        if !module.imports.imports.is_empty() || may_choose_nan(module) {
+        if !module.imports.imports.is_empty() {
             return None;
         }
         let engine = Engine::new(&config());
@@ -117,70 +116,6 @@ fn store_limits(module: &ValidatedModule) -> StoreLimits {
 fn largest_maximum<'a>(limits: impl Iterator<Item = &'a Limits>) -> usize {
     let maximums = limits.map(|limits| limits.max.unwrap_or(u32::MAX));
     maximums.max().unwrap_or(0) as usize
-}
-
-/// Whether `module` holds an operation whose NaN results the specification
-/// leaves open (spec 4.3.3, NaN propagation). Two correct engines may return
-/// different bits for it, which integer code can then observe.
-fn may_choose_nan(module: &ValidatedModule) -> bool {
-    (module.code.code.iter())
-        .flat_map(|function| function.body.flatten())
-        .any(|instruction| match instruction.kind {
-            InstructionKind::Simd(op) => matches!(
-                op,
-                SimdOp::F32x4Ceil
-                    | SimdOp::F32x4Floor
-                    | SimdOp::F32x4Trunc
-                    | SimdOp::F32x4Nearest
-                    | SimdOp::F32x4Sqrt
-                    | SimdOp::F32x4Add
-                    | SimdOp::F32x4Sub
-                    | SimdOp::F32x4Mul
-                    | SimdOp::F32x4Div
-                    | SimdOp::F32x4Min
-                    | SimdOp::F32x4Max
-                    | SimdOp::F32x4DemoteF64x2Zero
-                    | SimdOp::F64x2Ceil
-                    | SimdOp::F64x2Floor
-                    | SimdOp::F64x2Trunc
-                    | SimdOp::F64x2Nearest
-                    | SimdOp::F64x2Sqrt
-                    | SimdOp::F64x2Add
-                    | SimdOp::F64x2Sub
-                    | SimdOp::F64x2Mul
-                    | SimdOp::F64x2Div
-                    | SimdOp::F64x2Min
-                    | SimdOp::F64x2Max
-                    | SimdOp::F64x2PromoteLowF32x4
-            ),
-            kind => matches!(
-                kind,
-                InstructionKind::F32Ceil
-                    | InstructionKind::F32Floor
-                    | InstructionKind::F32Trunc
-                    | InstructionKind::F32Nearest
-                    | InstructionKind::F32Sqrt
-                    | InstructionKind::F32Add
-                    | InstructionKind::F32Sub
-                    | InstructionKind::F32Mul
-                    | InstructionKind::F32Div
-                    | InstructionKind::F32Min
-                    | InstructionKind::F32Max
-                    | InstructionKind::F32DemoteF64
-                    | InstructionKind::F64Ceil
-                    | InstructionKind::F64Floor
-                    | InstructionKind::F64Trunc
-                    | InstructionKind::F64Nearest
-                    | InstructionKind::F64Sqrt
-                    | InstructionKind::F64Add
-                    | InstructionKind::F64Sub
-                    | InstructionKind::F64Mul
-                    | InstructionKind::F64Div
-                    | InstructionKind::F64Min
-                    | InstructionKind::F64Max
-                    | InstructionKind::F64PromoteF32
-            ),
-        })
 }
 
 /// The trap behind `error`. Wasmi reports an active element segment that

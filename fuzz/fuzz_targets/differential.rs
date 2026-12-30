@@ -5,11 +5,14 @@
 //! goes; the flat engine trusts validation and the typed compiler. Agreement
 //! on every result and trap is evidence that the flat engine's assumptions
 //! hold, including the shared instruction signature tables. Wasmi checks what
-//! the two have in common (see [`wasmi_engine`]).
+//! the two have in common (see [`wasmi_engine`]). Every engine runs the module
+//! with its NaNs made canonical, so that each result has one right answer (see
+//! [`nan`]).
 //!
 //! With `instruction-profile`, each flat call is also checked against the
 //! budget it should need: exactly the ops the profile counts.
 
+mod nan;
 mod wasmi_engine;
 
 use krasm::parser::module::{ExportIndex, ValueType};
@@ -24,6 +27,9 @@ const BUDGET: u64 = 100_000;
 /// panic on any difference in results or trap kinds. `bytes` is the binary
 /// `module` was decoded from; only its limits may have been tightened since.
 pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl FnMut(&[ValueType]) -> Vec<Value>) {
+    let Some((module, bytes)) = nan::fix(module, bytes) else {
+        return;
+    };
     let mut stores = [EngineKind::Structured, EngineKind::Flat].map(|engine| {
         let mut store = Store::new();
         store.set_engine(engine);
@@ -31,20 +37,20 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
     });
     let [structured, flat] = &mut stores;
     let (structured_id, flat_id) = match (
-        structured.create_instance(module, None),
-        flat.create_instance(module, None),
+        structured.create_instance(&module, None),
+        flat.create_instance(&module, None),
     ) {
         (Ok(s), Ok(f)) => (s, f),
         (Err(s), Err(f)) => {
             assert_same_trap(&s, &f, "instantiation");
-            WasmiInstance::new(module, bytes, Err(&f));
+            WasmiInstance::new(&module, &bytes, Err(&f));
             return;
         }
         (s, f) => panic!("engines disagree on instantiation: structured {s:?}, flat {f:?}"),
     };
-    let mut wasmi = WasmiInstance::new(module, bytes, Ok(()));
+    let mut wasmi = WasmiInstance::new(&module, &bytes, Ok(()));
     #[cfg(feature = "instruction-profile")]
-    let mut oracle = budget::Oracle::new(module);
+    let mut oracle = budget::Oracle::new(&module);
 
     for export in &module.exports.exports {
         let ExportIndex::Function(func_idx) = export.index else {
