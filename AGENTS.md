@@ -319,15 +319,19 @@ is also replayed under exactly the budget its profile counts, which must
 complete, and one fewer, which must exhaust. A crash found by fuzzing
 becomes a regression file before it becomes a fix.
 
+`execute_module` mutates the bytes of real modules. `generate_module` has
+`wasm-smith` make a valid one from each input, so it also fails if krasm rejects
+one.
+
 krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
-decodes the same bytes itself, can catch a mistake there. It is a dependency of
-the fuzz crate alone. The execution targets first edit the module in two ways.
-The spec lets float arithmetic return any of several NaNs, so they add code that
-makes each NaN canonical. They also export every memory, table and global, to
-compare their contents after each call. A function reference compares only as
-null or not, since each engine names functions its own way. Modules with imports
-run on krasm's engines only. When Wasmi disagrees, the spec decides which is
-wrong.
+decodes the same bytes itself, can catch a mistake there. Wasmi and `wasm-smith`
+are dependencies of the fuzz crate alone. The execution targets first edit the
+module in two ways. The spec lets float arithmetic return any of several NaNs,
+so they add code that makes each NaN canonical. They also export every memory,
+table and global, to compare their contents after each call. A function
+reference compares only as null or not, since each engine names functions its
+own way. Modules with imports run on krasm's engines only. When Wasmi disagrees,
+the spec decides which is wrong.
 
 ## Performance
 
