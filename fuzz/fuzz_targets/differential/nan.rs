@@ -2,8 +2,8 @@
 //!
 //! An operation that returns NaN may choose between several (spec 4.3.3), and
 //! integer code can observe which. Two correct engines may therefore return
-//! different results. [`fix`] adds code after each such operation to replace
-//! any NaN by the canonical one. In Rust, the result `x` would become:
+//! different results. [`code_section`] adds code after each such operation to
+//! replace any NaN by the canonical one. In Rust, the result `x` would become:
 //!
 //! ```text
 //! if x == x { x } else { NAN }
@@ -32,12 +32,10 @@
 //! decodes them itself. The spec suite checks that an engine chooses one of the
 //! NaNs it may.
 
-use krasm::ValidatedModule;
+use super::rewrite::{read_uleb128, write_sized, write_uleb128};
+use krasm::Module;
 use krasm::parser::instruction::{InstructionKind, SimdOp};
 use krasm::parser::module::FunctionBody;
-use krasm::parser::{self, reader::Reader};
-use std::borrow::Cow;
-use std::collections::HashMap;
 
 /// The most locals a function may declare, in krasm and in Wasmi.
 const MAX_LOCALS: u64 = 50_000;
@@ -48,63 +46,29 @@ const MAX_LOCALS: u64 = 50_000;
 /// more code, to save locals that few functions could run out of.
 const SCRATCH: [[u8; 2]; 3] = [[1, 0x7d], [1, 0x7c], [1, 0x7b]];
 
-/// `module` and its `bytes` with every computed NaN made canonical. `None` if a
-/// function that needs it has no room for more locals.
-pub fn fix<'a>(module: &ValidatedModule, bytes: &'a [u8]) -> Option<(ValidatedModule, Cow<'a, [u8]>)> {
-    let mut bodies = module.code.code.iter().filter(|body| chooses_nan(body)).peekable();
-    if bodies.peek().is_none() {
-        return Some((module.clone(), Cow::Borrowed(bytes)));
-    }
-    if bodies.any(|body| body.locals.len() + SCRATCH.len() as u64 > MAX_LOCALS) {
-        return None;
-    }
-
-    let fixed = rewrite_code_section(module, bytes);
-    let mut decoded = parser::parse(&HashMap::new(), "fuzz", &mut Reader::new(fixed.clone()))
-        .unwrap_or_else(|error| panic!("krasm rejects a module with its NaNs fixed: {error}"))
-        .into_inner()
-        .expect("a freshly parsed module is unshared");
-    // A target may have tightened the limits that `bytes` declares.
-    for (memory, original) in decoded.memory.memory.iter_mut().zip(&module.memory.memory) {
-        memory.limits = original.limits;
-    }
-    for (table, original) in decoded.table.tables.iter_mut().zip(&module.table.tables) {
-        table.limits = original.limits;
-    }
-    let decoded = ValidatedModule::new(decoded).expect("decoder and module validation agree");
-    Some((decoded, Cow::Owned(fixed)))
+/// Whether every function that needs [`SCRATCH`] can declare it.
+pub fn has_room(module: &Module) -> bool {
+    let mut bodies = module.code.code.iter().filter(|body| chooses_nan(body));
+    bodies.all(|body| body.locals.len() + SCRATCH.len() as u64 <= MAX_LOCALS)
 }
 
-/// Copy the module, whose sections each hold an id, a size and contents
-/// (spec 5.5.2), with new contents for the code section.
-fn rewrite_code_section(module: &ValidatedModule, bytes: &[u8]) -> Vec<u8> {
-    const HEADER: usize = 8;
-    const CODE_SECTION: u8 = 10;
-
-    let mut out = bytes[..HEADER].to_vec();
-    let mut rest = &bytes[HEADER..];
-    while let Some(&id) = rest.first() {
-        let mut contents = &rest[1..];
-        let size = read_uleb128(&mut contents);
-        let length = rest.len() - contents.len() + size;
-        if id == CODE_SECTION {
-            let mut code = Vec::new();
-            write_uleb128(module.code.code.len(), &mut code);
-            for (index, body) in module.code.code.iter().enumerate() {
-                write_sized(&rewrite_body(module, index, body, bytes), &mut code);
-            }
-            out.push(CODE_SECTION);
-            write_sized(&code, &mut out);
-        } else {
-            out.extend(&rest[..length]);
-        }
-        rest = &rest[length..];
+/// The contents of the code section (spec 5.5.13) with every computed NaN made
+/// canonical. `None` if no function computes one.
+pub fn code_section(module: &Module, bytes: &[u8]) -> Option<Vec<u8>> {
+    let bodies = &module.code.code;
+    if !bodies.iter().any(chooses_nan) {
+        return None;
     }
-    out
+    let mut code = Vec::new();
+    write_uleb128(bodies.len(), &mut code);
+    for (index, body) in bodies.iter().enumerate() {
+        write_sized(&rewrite_body(module, index, body, bytes), &mut code);
+    }
+    Some(code)
 }
 
 /// A function body: its local declarations, then its instructions (spec 5.5.13).
-fn rewrite_body(module: &ValidatedModule, index: usize, body: &FunctionBody, bytes: &[u8]) -> Vec<u8> {
+fn rewrite_body(module: &Module, index: usize, body: &FunctionBody, bytes: &[u8]) -> Vec<u8> {
     let (start, end) = (body.position.start as usize, body.position.end as usize);
     if !chooses_nan(body) {
         return bytes[start..end].to_vec();
@@ -212,26 +176,4 @@ fn nan_shape(kind: &InstructionKind) -> Option<Shape> {
         ) => Shape::F64x2,
         _ => return None,
     })
-}
-
-/// Read an unsigned LEB128 integer (spec 5.2.2) that krasm has already
-/// accepted, and step past it.
-fn read_uleb128(bytes: &mut &[u8]) -> usize {
-    let length = 1 + bytes.iter().take_while(|&&byte| byte & 0x80 != 0).count();
-    let (integer, rest) = bytes.split_at(length);
-    *bytes = rest;
-    (integer.iter().rev()).fold(0, |value, byte| value << 7 | usize::from(byte & 0x7f))
-}
-
-fn write_uleb128(mut value: usize, out: &mut Vec<u8>) {
-    while value >= 0x80 {
-        out.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
-}
-
-fn write_sized(contents: &[u8], out: &mut Vec<u8>) {
-    write_uleb128(contents.len(), out);
-    out.extend(contents);
 }

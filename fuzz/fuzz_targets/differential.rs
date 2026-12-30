@@ -5,18 +5,23 @@
 //! goes; the flat engine trusts validation and the typed compiler. Agreement
 //! on every result and trap is evidence that the flat engine's assumptions
 //! hold, including the shared instruction signature tables. Wasmi checks what
-//! the two have in common (see [`wasmi_engine`]). Every engine runs the module
-//! with its NaNs made canonical, so that each result has one right answer (see
-//! [`nan`]).
+//! the two have in common (see [`wasmi_engine`]).
+//!
+//! After instantiation and after each call, every memory, table and global must
+//! match too (see [`state`]). Every engine runs the module with its NaNs made
+//! canonical, so that each result has one right answer (see [`nan`]).
 //!
 //! With `instruction-profile`, each flat call is also checked against the
 //! budget it should need: exactly the ops the profile counts.
 
 mod nan;
+mod rewrite;
+mod state;
 mod wasmi_engine;
 
 use krasm::parser::module::{ExportIndex, ValueType};
 use krasm::{EngineKind, RuntimeError, Store, ValidatedModule, Value};
+use state::State;
 use wasmi_engine::WasmiInstance;
 
 /// Instruction budget per call. The engines count different units, so they
@@ -24,10 +29,11 @@ use wasmi_engine::WasmiInstance;
 const BUDGET: u64 = 100_000;
 
 /// Invoke every exported function on every engine with `args(params)` and
-/// panic on any difference in results or trap kinds. `bytes` is the binary
-/// `module` was decoded from; only its limits may have been tightened since.
+/// panic on any difference in results, trap kinds or the state left behind.
+/// `bytes` is the binary `module` was decoded from; only its limits may have
+/// been tightened since.
 pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl FnMut(&[ValueType]) -> Vec<Value>) {
-    let Some((module, bytes)) = nan::fix(module, bytes) else {
+    let Some((module, bytes)) = rewrite::prepare(module, bytes) else {
         return;
     };
     let mut stores = [EngineKind::Structured, EngineKind::Flat].map(|engine| {
@@ -49,6 +55,22 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
         (s, f) => panic!("engines disagree on instantiation: structured {s:?}, flat {f:?}"),
     };
     let mut wasmi = WasmiInstance::new(&module, &bytes, Ok(()));
+    // The memories, tables and globals that every engine holds after a call.
+    let compare_state = |structured: &Store, flat: &Store, wasmi: Option<&WasmiInstance>, after: &str| {
+        for export in &module.exports.exports {
+            let name = &export.name;
+            let Some(f) = State::read(flat, flat_id, export) else {
+                continue;
+            };
+            if let Some(s) = State::read(structured, structured_id, export) {
+                f.assert_same("structured", &s, same_value, format_args!("{name} after {after}"));
+            }
+            if let Some(wasmi) = wasmi {
+                wasmi.check_state(name, &f, after);
+            }
+        }
+    };
+    compare_state(structured, flat, wasmi.as_ref(), "instantiation");
     #[cfg(feature = "instruction-profile")]
     let mut oracle = budget::Oracle::new(&module);
 
@@ -80,6 +102,7 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
             _ => panic!("engines disagree on {}: structured {s:?}, flat {f:?}", export.name),
         }
         wasmi = wasmi.and_then(|wasmi| wasmi.check(&export.name, &args, &f));
+        compare_state(structured, flat, wasmi.as_ref(), &export.name);
     }
 }
 

@@ -3,15 +3,17 @@
 //! krasm's engines share a decoder, a validator and the operations in `ops/`,
 //! so they agree on any mistake made there. Wasmi shares none of that code. It
 //! decodes the bytes krasm decoded, and must accept them, return the same
-//! results and trap for the same reasons.
+//! results, trap for the same reasons and leave the same state behind.
 //!
 //! Wasmi can be wrong too: the specification settles a disagreement.
 
+use super::state::{PAGE_SIZE, State};
 use krasm::parser::module::Limits;
 use krasm::{RuntimeError, ValidatedModule, Value};
+use std::borrow::Cow;
 use wasmi::errors::{ErrorKind, InstantiationError};
 use wasmi::{
-    CompilationMode, Config, Engine, Error, F32, F64, Instance, Module, Nullable, Store, StoreLimits,
+    CompilationMode, Config, Engine, Error, Extern, F32, F64, Instance, Module, Nullable, Store, StoreLimits,
     StoreLimitsBuilder, TrapCode, V128, Val,
 };
 
@@ -19,9 +21,6 @@ use wasmi::{
 /// engine completed within its budget, so running out is rare: this allows ten
 /// units for each of krasm's.
 const FUEL: u64 = 10 * super::BUDGET;
-
-/// Bytes in a page of linear memory (spec 4.2.8).
-const PAGE_SIZE: usize = 65536;
 
 /// A module instantiated on Wasmi.
 pub struct WasmiInstance {
@@ -83,6 +82,22 @@ impl WasmiInstance {
             (Err(flat), Ok(())) => panic!("engines disagree on {name}: flat {flat}, Wasmi {results:?}"),
         }
         Some(self)
+    }
+
+    /// Panic unless the memory, table or global exported as `name` holds what
+    /// it does on the flat engine `after` a call.
+    pub fn check_state(&self, name: &str, flat: &State<Value>, after: &str) {
+        let export = (self.instance.get_export(&self.store, name)).expect("Wasmi has every export");
+        let wasmi = match export {
+            Extern::Table(table) => {
+                let elements = (0..table.size(&self.store)).map(|index| table.get(&self.store, index));
+                State::Table(elements.map(|e| e.expect("the index is in bounds").into()).collect())
+            }
+            Extern::Memory(memory) => State::Memory(Cow::Borrowed(memory.data(&self.store))),
+            Extern::Global(global) => State::Global(global.get(&self.store)),
+            Extern::Func(_) => unreachable!("a function holds no state"),
+        };
+        flat.assert_same("Wasmi", &wasmi, same_value, format_args!("{name} after {after}"));
     }
 }
 

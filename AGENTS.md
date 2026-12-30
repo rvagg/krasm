@@ -214,7 +214,7 @@ Standing defences, which changes must preserve:
   partial result.
 - Every parser and both engines are fuzzed (`fuzz/`). The execution fuzzers
   run every export on both engines and on Wasmi, and fail on any difference in
-  result or trap kind, with debug assertions on.
+  result, trap kind or the state left behind, with debug assertions on.
 - Dependencies are few and pinned by `Cargo.lock`. Dependabot groups minor
   and patch bumps; the depsound workflow reviews manifest changes on every
   PR. A new runtime dependency needs a sentence in the PR saying why the
@@ -288,7 +288,7 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | `tests/instruction_budget_tests.rs` | Hand-counted budgets complete at N and exhaust at N-1 |
 | `tests/instruction_profile_tests.rs` | Dispatch counts, behind `instruction-profile` |
 | `tests/wasi_tests.rs` | WASI calls against isolated temporary directories, both engines |
-| `fuzz/` | No panics in parsers; both engines and Wasmi agree on every result and trap |
+| `fuzz/` | No panics in parsers; both engines and Wasmi agree on every result, trap and state |
 
 Fixtures:
 
@@ -321,10 +321,13 @@ becomes a regression file before it becomes a fix.
 
 krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
 decodes the same bytes itself, can catch a mistake there. It is a dependency of
-the fuzz crate alone. The spec lets float arithmetic return any of several NaNs,
-so the execution targets first add code to the module that makes each NaN
-canonical. Modules with imports run on krasm's engines only. When Wasmi
-disagrees, the spec decides which is wrong.
+the fuzz crate alone. The execution targets first edit the module in two ways.
+The spec lets float arithmetic return any of several NaNs, so they add code that
+makes each NaN canonical. They also export every memory, table and global, to
+compare their contents after each call. A function reference compares only as
+null or not, since each engine names functions its own way. Modules with imports
+run on krasm's engines only. When Wasmi disagrees, the spec decides which is
+wrong.
 
 ## Performance
 
