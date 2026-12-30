@@ -10,7 +10,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-arbitrary = { version = "1", features = ["derive"] }
+arbitrary = "1"
+# Turns fuzzer input into valid modules.
+wasm-smith = "0.264"
 # An independent runtime to compare results with. Its portable dispatch is a
 # loop: the default relies on tail calls, which a debug-assertions build may
 # compile to calls that exhaust the host stack.

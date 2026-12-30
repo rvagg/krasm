@@ -94,14 +94,18 @@ for path in source.iterdir():
             target.write_bytes(data)
 PYTHON
 
-# Create minimal seeds for generate_module (uses arbitrary, not raw wasm)
-echo "Creating minimal seeds for generate_module..."
+# generate_module reads its input as a list of choices, so random bytes make good
+# seeds. libFuzzer starts from tiny inputs, which make tiny modules, without them.
+echo "Seeding generate_module with random choices..."
+python3 - "$SCRIPT_DIR/corpus/generate_module" <<'PYTHON'
+import random
+import sys
+from pathlib import Path
 
-# These are seed bytes that arbitrary will parse into ModuleConfig structures
-printf '\x00\x00\x00\x00\x00\x00\x00\x00' > "$SCRIPT_DIR/corpus/generate_module/seed_empty"
-printf '\x01\x00\x02\x01\x00' > "$SCRIPT_DIR/corpus/generate_module/seed_simple"
-printf '\x02\x01\x05\x01\x00\x00\x00\x00' > "$SCRIPT_DIR/corpus/generate_module/seed_with_memory"
-printf '\x03\x02\x08\x01\x01\x41\x2a' > "$SCRIPT_DIR/corpus/generate_module/seed_with_const"
+for seed in range(64):
+    path = Path(sys.argv[1]) / f"seed_{seed:02}"
+    path.write_bytes(random.Random(seed).randbytes(4096))
+PYTHON
 
 echo ""
 echo "Done! Corpus sizes:"
