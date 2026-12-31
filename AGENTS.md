@@ -104,7 +104,7 @@ src/parser/              Binary decoder, validator, module model
   reader.rs              Byte reader: LEB128, floats, vectors, with positions
   encoding.rs            Binary format constants and encoding primitives
   limits.rs              Implementation limits, aligned with V8's
-  index_spaces.rs        Types of each index space, imports first
+  index_spaces.rs        Types of each index space, imports first; declared functions
   module.rs              Module, sections, types
   instruction/           Opcode decode/encode, signatures, SIMD under 0xFD
   structure_builder.rs   Flat instructions -> structured control flow

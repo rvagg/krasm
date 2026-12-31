@@ -386,7 +386,6 @@ pub struct CodeValidator<'a> {
     vals: Vec<MaybeValue>,
     ctrls: Vec<CtrlFrame>,
     need_end: bool,
-    current_function_index: u32,
 }
 
 impl<'a> CodeValidator<'a> {
@@ -406,7 +405,6 @@ impl<'a> CodeValidator<'a> {
         module: &'a super::module::Module,
         locals: &'a super::module::Locals,
         function_type: &'a FunctionType,
-        current_function_index: u32,
     ) -> CodeValidator<'a> {
         let mut v = CodeValidator {
             module,
@@ -416,7 +414,6 @@ impl<'a> CodeValidator<'a> {
             vals: vec![],
             ctrls: vec![],
             need_end: false,
-            current_function_index,
         };
 
         // push the return types but leave the parameters blank as they aren't on the stack
@@ -1116,23 +1113,9 @@ impl Validator for CodeValidator<'_> {
 
             RefFunc { func_idx } => {
                 self.get_function_type(*func_idx)?;
-                // Check if this is a self-reference
-                if *func_idx == self.current_function_index {
-                    // Allow self-reference if the function is declared in a declarative element
-                    // Declarative elements exist specifically to allow functions to be referenced
-                    // before they are fully validated, enabling self-references and forward references
-                    let is_declared_in_declarative = self.module.elements.elements.iter().any(|elem| {
-                        matches!(elem.mode, ElementMode::Declarative)
-                            && elem.init.iter().any(|init_exprs| {
-                                init_exprs.iter().any(|instr| {
-                                    matches!(instr.kind, InstructionKind::RefFunc { func_idx: idx } if idx == *func_idx)
-                                })
-                            })
-                    });
-
-                    if !is_declared_in_declarative {
-                        return Err(ValidationError::UndeclaredFunctionReference);
-                    }
+                // Declared outside of any function body (spec 3.3.2).
+                if !self.spaces.declared_functions.contains(func_idx) {
+                    return Err(ValidationError::UndeclaredFunctionReference);
                 }
                 self.apply_fixed(kind)
             }
@@ -1388,10 +1371,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
     }
 
     // Validate function bodies
-    let import_func_count = module.imports.function_count() as u32;
-
     for (i, body) in module.code.code.iter().enumerate() {
-        let func_index = import_func_count + i as u32;
         let ftype = module
             .get_function_type(i)
             .ok_or(ValidationError::UnknownFunctionType)?;
@@ -1400,7 +1380,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
             return Err(ValidationError::TooManyLocals);
         }
 
-        let mut v = CodeValidator::new(module, &body.locals, ftype, func_index);
+        let mut v = CodeValidator::new(module, &body.locals, ftype);
         validate_structured(&body.body.body, &mut v)?;
         v.validate(&validation_instr(InstructionKind::End))?;
         v.finalise()?;

@@ -8,10 +8,12 @@
 //! those spaces into one list in index order, so resolving an index to its type
 //! is a single lookup for the validator and the flat compiler alike.
 
-use super::module::{ExternalKind, GlobalType, Module, TableType};
+use super::instruction::{Instruction, InstructionKind};
+use super::module::{ExportIndex, ExternalKind, GlobalType, Module, TableType};
+use std::collections::HashSet;
 
 /// The type of every entry in a module's function, global and table index
-/// spaces, imports first.
+/// spaces, imports first, and what else code is validated against.
 #[derive(Debug)]
 pub struct IndexSpaceTypes {
     /// Type-section index of each function's signature.
@@ -20,6 +22,10 @@ pub struct IndexSpaceTypes {
     pub table_types: Vec<TableType>,
     /// Whether the module imports or defines a memory.
     pub has_memory: bool,
+    /// The functions that code may name with `ref.func`: those that appear
+    /// elsewhere in the module, in an export, a global or an element segment.
+    /// The specification calls them the context's `refs` (spec 3.1.1).
+    pub(crate) declared_functions: HashSet<u32>,
 }
 
 impl IndexSpaceTypes {
@@ -44,6 +50,21 @@ impl IndexSpaceTypes {
             global_types,
             table_types,
             has_memory,
+            declared_functions: declared_functions(module),
         }
     }
+}
+
+fn declared_functions(module: &Module) -> HashSet<u32> {
+    let exports = (module.exports.exports.iter()).filter_map(|export| match export.index {
+        ExportIndex::Function(index) => Some(index),
+        _ => None,
+    });
+    let referenced = |instruction: &Instruction| match instruction.kind {
+        InstructionKind::RefFunc { func_idx } => Some(func_idx),
+        _ => None,
+    };
+    let globals = module.globals.globals.iter().flat_map(|global| &global.init);
+    let elements = (module.elements.elements.iter()).flat_map(|element| element.init.iter().flatten());
+    exports.chain(globals.chain(elements).filter_map(referenced)).collect()
 }
