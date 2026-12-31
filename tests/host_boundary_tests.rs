@@ -4,12 +4,10 @@
 
 use krasm::parser::module::{FunctionType, ValueType};
 use krasm::runtime::store::FunctionInstance;
-use krasm::{EngineKind, ImportObject, RuntimeError, Store, Value};
-use rstest::rstest;
+use krasm::{ImportObject, RuntimeError, Store, Value};
 
 /// Instantiate `provider` (exporting "table"), then `caller` importing it.
-fn link(engine: EngineKind, store: &mut Store, imports: &mut ImportObject, provider: &str, caller: &str) -> usize {
-    store.set_engine(engine);
+fn link(store: &mut Store, imports: &mut ImportObject, provider: &str, caller: &str) -> usize {
     let provider = krasm::wat::parse(provider).unwrap();
     let provider_id = store.create_instance(&provider, Some(imports)).unwrap();
     store.register_exports(provider_id, "provider", imports).unwrap();
@@ -23,8 +21,8 @@ const CALLER: &str = r#"(module
   (func (export "call") (param i32) (result i32)
     (call_indirect (type $to_i32) (i32.const 41) (local.get 0))))"#;
 
-#[rstest]
-fn foreign_wasm_callee_signature_is_checked(#[values(EngineKind::Structured, EngineKind::Flat)] engine: EngineKind) {
+#[test]
+fn foreign_wasm_callee_signature_is_checked() {
     let provider = r#"(module
       (table (export "table") 2 funcref)
       (func $matching (param i32) (result i32) (i32.add (local.get 0) (i32.const 1)))
@@ -32,7 +30,7 @@ fn foreign_wasm_callee_signature_is_checked(#[values(EngineKind::Structured, Eng
       (elem (i32.const 0) $matching $wider))"#;
     let mut store = Store::new();
     let mut imports = ImportObject::new();
-    let id = link(engine, &mut store, &mut imports, provider, CALLER);
+    let id = link(&mut store, &mut imports, provider, CALLER);
 
     assert_eq!(
         store.invoke_export(id, "call", vec![Value::I32(0)], None).unwrap(),
@@ -50,8 +48,8 @@ fn foreign_wasm_callee_signature_is_checked(#[values(EngineKind::Structured, Eng
     );
 }
 
-#[rstest]
-fn foreign_host_callee_signature_is_checked(#[values(EngineKind::Structured, EngineKind::Flat)] engine: EngineKind) {
+#[test]
+fn foreign_host_callee_signature_is_checked() {
     // The provider imports two host functions and places them in its table;
     // the caller reaches them only through the shared table.
     let provider = r#"(module
@@ -65,7 +63,7 @@ fn foreign_host_callee_signature_is_checked(#[values(EngineKind::Structured, Eng
     let mut imports = ImportObject::new();
     imports.add_function("env", "matching", matching);
     imports.add_function("env", "nullary", nullary);
-    let id = link(engine, &mut store, &mut imports, provider, CALLER);
+    let id = link(&mut store, &mut imports, provider, CALLER);
 
     assert_eq!(
         store.invoke_export(id, "call", vec![Value::I32(0)], None).unwrap(),
@@ -89,10 +87,9 @@ fn host_arguments_are_checked() {
     assert_eq!(store.execute(addr, vec![Value::I32(3)]).unwrap(), vec![Value::I32(3)]);
 }
 
-#[rstest]
-fn host_results_are_checked(#[values(EngineKind::Structured, EngineKind::Flat)] engine: EngineKind) {
+#[test]
+fn host_results_are_checked() {
     let mut store = Store::new();
-    store.set_engine(engine);
     // A raw host function whose results disagree with its declared signature.
     let liar = store.allocate_function(FunctionInstance::Host {
         func_type: FunctionType {

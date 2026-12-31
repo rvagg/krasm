@@ -6,7 +6,7 @@
 //! budget exactly when its count fits, so each count is checked from both
 //! sides: the count completes and one less exhausts.
 
-use krasm::{EngineKind, ImportObject, RuntimeError, Store, Value};
+use krasm::{ImportObject, RuntimeError, Store, Value};
 
 fn instantiate<T: 'static>(store: &mut Store<T>, source: &str, imports: Option<&ImportObject>) -> usize {
     store
@@ -16,7 +16,6 @@ fn instantiate<T: 'static>(store: &mut Store<T>, source: &str, imports: Option<&
 
 fn flat(source: &str) -> (Store, usize) {
     let mut store = Store::new();
-    store.set_engine(EngineKind::Flat);
     let id = instantiate(&mut store, source, None);
     (store, id)
 }
@@ -271,7 +270,6 @@ fn an_unknown_export_leaves_no_budget_behind() {
 #[test]
 fn host_calls_sit_inside_a_prepaid_run() {
     let mut store = Store::with_data(0u32);
-    store.set_engine(EngineKind::Flat);
     let tick = store.wrap_with_caller(|caller: &mut krasm::Caller<'_, u32>| {
         *caller.data_mut() += 1;
     });
@@ -299,7 +297,6 @@ fn a_re_entered_activation_shares_the_budget() {
     // $a calls through its table into $b, which calls $a.inc twice. The
     // nested activations of $a draw on the budget of the outer one.
     let mut store = Store::new();
-    store.set_engine(EngineKind::Flat);
     let a = instantiate(
         &mut store,
         "(module

@@ -6,8 +6,7 @@ use common::{CapturedWriter, temp_dir};
 use krasm::parser;
 use krasm::parser::reader::Reader;
 use krasm::wasi::{WasiContext, add_assemblyscript_imports, create_wasi_imports};
-use krasm::{EngineKind, Store, ValidatedModule};
-use rstest::rstest;
+use krasm::{Store, ValidatedModule};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +15,8 @@ fn parse_wat(wat: &str) -> ValidatedModule {
     krasm::wat::parse(wat).expect("Failed to parse WAT")
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_hello_wasi(#[case] engine: EngineKind) {
+#[test]
+fn test_hello_wasi() {
     let wat = r#"
     ;; Smoke test for fd_write - prints "Hello from WASI!" to stdout
     (module
@@ -59,7 +56,6 @@ fn test_hello_wasi(#[case] engine: EngineKind) {
 
     // Create store and imports
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
 
     // Create instance
@@ -76,10 +72,8 @@ fn test_hello_wasi(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"Hello from WASI!\n");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_read_stdin(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_read_stdin() {
     let wat = r#"
     (module
       (import "wasi_snapshot_preview1" "fd_read"
@@ -130,7 +124,6 @@ fn test_fd_read_stdin(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -144,10 +137,8 @@ fn test_fd_read_stdin(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"test input\n");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_args(#[case] engine: EngineKind) {
+#[test]
+fn test_args() {
     let wat = r#"
     (module
       (import "wasi_snapshot_preview1" "args_sizes_get"
@@ -198,7 +189,6 @@ fn test_args(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -212,10 +202,8 @@ fn test_args(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"prog");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_assemblyscript_hello(#[case] engine: EngineKind) {
+#[test]
+fn test_assemblyscript_hello() {
     // Test the pre-built AssemblyScript hello world example
     let wasm = std::fs::read("examples/assemblyscript/build/release.wasm")
         .expect("Failed to read AssemblyScript wasm - run `npm run asbuild` in examples/assemblyscript first");
@@ -234,7 +222,6 @@ fn test_assemblyscript_hello(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let mut imports = create_wasi_imports(&mut store, ctx.clone());
     // AssemblyScript requires env.abort
     add_assemblyscript_imports(&mut store, &mut imports, ctx.clone());
@@ -255,10 +242,8 @@ fn test_assemblyscript_hello(#[case] engine: EngineKind) {
     );
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_proc_exit(#[case] engine: EngineKind) {
+#[test]
+fn test_proc_exit() {
     let wat = r#"
     (module
       (import "wasi_snapshot_preview1" "proc_exit"
@@ -276,7 +261,6 @@ fn test_proc_exit(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -290,10 +274,8 @@ fn test_proc_exit(#[case] engine: EngineKind) {
     assert_eq!(ctx.exit_code(), Some(42));
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_multiple_iovecs(#[case] engine: EngineKind) {
+#[test]
+fn test_multiple_iovecs() {
     // Test scatter/gather I/O with multiple iovec entries
     let wat = r#"
     (module
@@ -333,7 +315,6 @@ fn test_multiple_iovecs(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().stdout(Box::new(stdout)).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -346,10 +327,8 @@ fn test_multiple_iovecs(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"Hello, World!");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_read_eof(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_read_eof() {
     // Test that reading from empty stdin returns 0 bytes (EOF)
     let wat = r#"
     (module
@@ -384,7 +363,6 @@ fn test_fd_read_eof(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().stdin(Box::new(stdin)).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -403,10 +381,8 @@ fn test_fd_read_eof(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_environ(#[case] engine: EngineKind) {
+#[test]
+fn test_environ() {
     // Test environment variable access - get sizes, fetch values, print them
     let wat = r#"
     (module
@@ -495,7 +471,6 @@ fn test_environ(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -528,10 +503,8 @@ fn test_environ(#[case] engine: EngineKind) {
     );
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_prestat_returns_badf(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_prestat_returns_badf() {
     // Test that fd_prestat_get returns EBADF (no preopened directories)
     let wat = r#"
     (module
@@ -554,7 +527,6 @@ fn test_fd_prestat_returns_badf(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -573,10 +545,8 @@ fn test_fd_prestat_returns_badf(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_preopen_enumerate(#[case] engine: EngineKind) {
+#[test]
+fn test_preopen_enumerate() {
     // fd_prestat_get(3) succeeds with a preopen, fd_prestat_get(4) returns EBADF
     let wat = r#"
     (module
@@ -637,7 +607,6 @@ fn test_preopen_enumerate(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -660,10 +629,8 @@ fn test_preopen_enumerate(#[case] engine: EngineKind) {
     assert_eq!(output_str, dir_str);
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_path_open_and_read(#[case] engine: EngineKind) {
+#[test]
+fn test_path_open_and_read() {
     // Open a file via path_open, read its contents, write to stdout
     let wat = r#"
     (module
@@ -767,7 +734,6 @@ fn test_path_open_and_read(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -785,10 +751,8 @@ fn test_path_open_and_read(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"file contents here");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_path_open_write(#[case] engine: EngineKind) {
+#[test]
+fn test_path_open_write() {
     // Open a file for writing via path_open with O_CREAT
     let wat = r#"
     (module
@@ -853,7 +817,6 @@ fn test_path_open_write(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -872,10 +835,8 @@ fn test_path_open_write(#[case] engine: EngineKind) {
     assert_eq!(contents, "written by wasm");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_close_then_read_fails(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_close_then_read_fails() {
     // Open a file, close it, then attempt to read (should return EBADF)
     let wat = r#"
     (module
@@ -932,7 +893,6 @@ fn test_fd_close_then_read_fails(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -947,10 +907,8 @@ fn test_fd_close_then_read_fails(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_path_traversal_blocked(#[case] engine: EngineKind) {
+#[test]
+fn test_path_traversal_blocked() {
     // Attempt to open ../../../etc/passwd should return EACCES
     let wat = r#"
     (module
@@ -989,7 +947,6 @@ fn test_path_traversal_blocked(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1005,10 +962,8 @@ fn test_path_traversal_blocked(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_path_open_nonexistent_file(#[case] engine: EngineKind) {
+#[test]
+fn test_path_open_nonexistent_file() {
     // Opening a file that doesn't exist without O_CREAT returns ENOENT
     let wat = r#"
     (module
@@ -1042,7 +997,6 @@ fn test_path_open_nonexistent_file(#[case] engine: EngineKind) {
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1057,10 +1011,8 @@ fn test_path_open_nonexistent_file(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_seek(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_seek() {
     // Open a file, seek to offset 6, read from there
     let wat = r#"
     (module
@@ -1145,7 +1097,6 @@ fn test_fd_seek(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1164,10 +1115,8 @@ fn test_fd_seek(#[case] engine: EngineKind) {
     assert_eq!(&*output, b"World!");
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_fdstat_get(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_fdstat_get() {
     // Verify fd_fdstat_get returns correct file types
     let wat = r#"
     (module
@@ -1215,7 +1164,6 @@ fn test_fd_fdstat_get(#[case] engine: EngineKind) {
     );
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx.clone());
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1239,10 +1187,8 @@ fn test_fd_fdstat_get(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_return_from_nested_block_preserves_caller(#[case] engine: EngineKind) {
+#[test]
+fn test_return_from_nested_block_preserves_caller() {
     // This tests the fix for a bug where returning from within a nested block
     // did not properly pop the call frame, causing the caller's execution
     // context to be corrupted.
@@ -1280,7 +1226,6 @@ fn test_return_from_nested_block_preserves_caller(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
 
     let mut store = Store::new();
-    store.set_engine(engine);
     let instance_id = store.create_instance(&module, None).expect("Failed to create instance");
 
     let result = store.invoke_export(instance_id, "_start", vec![], None);
@@ -1294,10 +1239,8 @@ fn test_return_from_nested_block_preserves_caller(#[case] engine: EngineKind) {
     }
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_clock_time_get(#[case] engine: EngineKind) {
+#[test]
+fn test_clock_time_get() {
     // clock_time_get should return success (0) for CLOCK_REALTIME (0)
     // and write a non-zero timestamp
     let wat = r#"
@@ -1329,7 +1272,6 @@ fn test_clock_time_get(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
     let ctx = Arc::new(WasiContext::builder().build());
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx);
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1338,10 +1280,8 @@ fn test_clock_time_get(#[case] engine: EngineKind) {
     assert!(result.is_ok(), "clock_time_get failed: {:?}", result);
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_random_get(#[case] engine: EngineKind) {
+#[test]
+fn test_random_get() {
     // random_get should fill a buffer with non-zero bytes (probabilistically)
     let wat = r#"
     (module
@@ -1384,7 +1324,6 @@ fn test_random_get(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
     let ctx = Arc::new(WasiContext::builder().build());
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx);
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1393,10 +1332,8 @@ fn test_random_get(#[case] engine: EngineKind) {
     assert!(result.is_ok(), "random_get failed: {:?}", result);
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_tell(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_tell() {
     // Open a file, write to it, then fd_tell should report the current position
     let temp = temp_dir();
     let dir = temp.path();
@@ -1463,7 +1400,6 @@ fn test_fd_tell(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx);
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1478,10 +1414,8 @@ fn test_fd_tell(#[case] engine: EngineKind) {
     );
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_fd_readdir(#[case] engine: EngineKind) {
+#[test]
+fn test_fd_readdir() {
     // Create a directory with known files, open it, and read entries via fd_readdir
     let temp = temp_dir();
     let dir = temp.path();
@@ -1555,7 +1489,6 @@ fn test_fd_readdir(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx);
     let instance_id = store
         .create_instance(&module, Some(&imports))
@@ -1571,10 +1504,8 @@ fn test_fd_readdir(#[case] engine: EngineKind) {
     );
 }
 
-#[rstest]
-#[case::structured(EngineKind::Structured)]
-#[case::flat(EngineKind::Flat)]
-fn test_path_open_directory(#[case] engine: EngineKind) {
+#[test]
+fn test_path_open_directory() {
     // Open a subdirectory via path_open, then fd_readdir on the opened fd
     let temp = temp_dir();
     let dir = temp.path();
@@ -1661,7 +1592,6 @@ fn test_path_open_directory(#[case] engine: EngineKind) {
     let module = parse_wat(wat);
     let ctx = Arc::new(WasiContext::builder().preopen_dir(dir_str, dir_str).build());
     let mut store = Store::new();
-    store.set_engine(engine);
     let imports = create_wasi_imports(&mut store, ctx);
     let instance_id = store
         .create_instance(&module, Some(&imports))

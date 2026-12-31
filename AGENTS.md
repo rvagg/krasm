@@ -25,9 +25,9 @@ against these, in order:
    undefined behaviour. A panic reachable from input is a bug. A conformance
    bug in validation is a security bug.
 2. **Correctness.** Behaviour matches the W3C Working Group 2.0 specification
-   at tag `wg-2.0`: core, bulk memory, reference types and SIMD. Spec test
-   files run on both engines and every assertion passes. Cite the spec
-   section when a decision rests on it.
+   at tag `wg-2.0`: core, bulk memory, reference types and SIMD. Every
+   assertion in the spec test files passes. Cite the spec section when a
+   decision rests on it.
 3. **Clarity.** Code is shaped like the spec it implements, named in the
    spec's terms, and explained where the mechanism is not obvious from the
    code. A reader should finish a module understanding one more piece of
@@ -51,7 +51,7 @@ clarity must leave the numbers alone.
 - **Not yet:** threads, exception handling, GC, memory64, multi-memory,
   tail calls, extended constant expressions, `module quote` in `.wast`. A
   proposal is adopted whole or not at all: decoder, validator, encoder, text
-  format, both engines, disassembler and its spec files, in one body of
+  format, execution, disassembler and its spec files, in one body of
   work. Do not land a proposal's opcodes piecemeal.
 - **Not, but maybe one day:** a JIT, a browser engine or a WASI preview2 host.
 - **Users:** library embedders through `Store`, and the `krasm` CLI. Both
@@ -69,7 +69,7 @@ Store::create_instance(&ValidatedModule)
    --> Instance: memories, tables, globals as addresses into Store resources
 Store::invoke_export
    --> flat executor (default): untagged word stack, handler per op, tail-call dispatch
-   --> structured executor (oracle): tagged values, rechecks types as it goes
+   --> structured executor (to be removed): tagged values, rechecks types as it goes
    --> host functions through Caller; imported calls suspend and resume
 ```
 
@@ -91,11 +91,12 @@ The consequences for any change:
 - Calls that cross out of validated code, host functions and foreign
   `call_indirect` targets, are checked by the `Store` at the crossing
   (`tests/host_boundary_tests.rs`).
-- The structured engine is the differential oracle. It executes tagged
-  values and checks them as it goes; agreement with the flat engine on every
-  result and trap is the evidence that the flat engine's trust is earned.
-  Keep it correct and agreeing. Do not optimise it or grow it beyond what
-  the flat engine does.
+- Wasmi is the differential oracle. The fuzzers run each module on the flat
+  engine and on Wasmi, which shares none of krasm's code; agreement on every
+  result, trap and final state is the evidence that the flat engine's trust is
+  earned.
+- The structured engine is to be removed, and the test suites run only the
+  flat engine. Don't build on the structured engine or extend it.
 
 ### Modules
 
@@ -123,7 +124,7 @@ src/runtime/
   bytecode.rs            Op, BrTarget, CompiledFunction; depths and arities in words
   flat_executor/         Default engine; words.rs is the untagged word model
   executor.rs            Structured engine, with control.rs, frame.rs, stack.rs
-  ops/                   Pure instruction implementations shared by both engines
+  ops/                   Pure instruction implementations
   trap.rs                One-byte Trap that operations return
   host.rs                WasmType, IntoHostFunc: typed Rust closures as imports
   imports.rs             Import resolution
@@ -212,9 +213,9 @@ Standing defences, which changes must preserve:
   the preopen before use. Open file descriptors and iovec counts are capped
   (`WasiContextBuilder`). Unimplemented calls return `NOSYS`, never a
   partial result.
-- Every parser and both engines are fuzzed (`fuzz/`). The execution fuzzers
-  run every export on both engines and on Wasmi, and fail on any difference in
-  result, trap kind or the state left behind, with debug assertions on.
+- Every parser and the flat engine are fuzzed (`fuzz/`). The execution fuzzers
+  run every export on the flat engine and on Wasmi, and fail on any difference
+  in result, trap kind or the state left behind, with debug assertions on.
 - Dependencies are few and pinned by `Cargo.lock`. Dependabot groups minor
   and patch bumps; the depsound workflow reviews manifest changes on every
   PR. A new runtime dependency needs a sentence in the PR saying why the
@@ -237,9 +238,9 @@ beyond what the test shows.
 1. Read the spec section first (`wg-2.0`, linked under References). For a
    WASI call, read its entry in the preview1 docs.
 2. Write the test first and watch it fail. A runtime behaviour gets a
-   `.wast` file in `tests/regressions/`; the runner discovers it and runs it
-   on both engines. A parser or validator behaviour gets a unit test beside
-   the code. A WASI behaviour gets a case in `tests/wasi_tests.rs`.
+   `.wast` file in `tests/regressions/`, which the runner discovers. A parser
+   or validator behaviour gets a unit test beside the code. A WASI behaviour
+   gets a case in `tests/wasi_tests.rs`.
 3. Run the focused test, then `./check.sh`. It must pass before the work is
    called done. It runs fmt, clippy with `-D warnings` on all targets and
    features in debug and release, rustdoc with `-D warnings`, every test
@@ -247,14 +248,11 @@ beyond what the test shows.
    stack tests as a dependency is built, the profiling scripts' own tests,
    the SIMD CommP example and the WASI example programs. Prerequisites: stable
    Rust with the `wasm32-wasip1` target, Node.js and npm, Python 3.12+.
-4. Both engines, always. An instruction, trap or host-boundary behaviour
-   that lands in one engine lands in the other in the same change, with the
-   pure operation in `ops/` shared between them.
-5. Anything on the execution path: measure, as described under Performance,
+4. Anything on the execution path: measure, as described under Performance,
    and put the numbers in the PR.
-6. Public API change: rustdoc on the item, the `lib.rs` examples if they are
+5. Public API change: rustdoc on the item, the `lib.rs` examples if they are
    affected, the README. Rustdoc examples compile as tests.
-7. One concern per PR. No reformatting, renaming or tidying of unrelated
+6. One concern per PR. No reformatting, renaming or tidying of unrelated
    code in the same change.
 
 ### Adding an instruction
@@ -266,8 +264,8 @@ beyond what the test shows.
    the compiler share that one table.
 4. Implement it as a pure function in `src/runtime/ops/`, returning
    `Result<_, Trap>` if it can trap.
-5. Wire both engines: an arm in `executor.rs`; an `Op` in `bytecode.rs`,
-   lowered in `compiler/lower.rs`, with a handler in the `handlers!` list in
+5. Wire the flat engine: an `Op` in `bytecode.rs`, lowered in
+   `compiler/lower.rs`, with a handler in the `handlers!` list in
    `flat_executor/mod.rs`.
 6. Tests: decode, encode round trip, a `.wast` regression covering the trap
    cases, a row in the `generate_ops` fuzz target, and the disassembly if
@@ -280,7 +278,7 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | Suite | What it proves |
 |-------|----------------|
 | Unit tests beside the code | Decoder, validator, lexer, parser, ops, executor internals |
-| `tests/wast_tests.rs` | Every pinned spec file and every local regression, on both engines |
+| `tests/wast_tests.rs` | Every pinned spec file and every local regression |
 | `tests/dump_tests.rs` | `Module` display matches `wasm-objdump` output in `tests/spec/*.json` |
 | `tests/encoder_tests.rs` | Encode -> parse -> encode is byte-stable |
 | `tests/validation_tests.rs` | The decoder's inline validation and `ValidatedModule::new` agree |
@@ -288,8 +286,8 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | `tests/host_stack_tests.rs` | Long loops, long code and deep recursion run in bounded host stack; `--profile embedder` builds the handlers that call |
 | `tests/instruction_budget_tests.rs` | Hand-counted budgets complete at N and exhaust at N-1 |
 | `tests/instruction_profile_tests.rs` | Dispatch counts, behind `instruction-profile` |
-| `tests/wasi_tests.rs` | WASI calls against isolated temporary directories, both engines |
-| `fuzz/` | No panics in parsers; both engines and Wasmi agree on every result, trap and state |
+| `tests/wasi_tests.rs` | WASI calls against isolated temporary directories |
+| `fuzz/` | No panics in parsers; the flat engine and Wasmi agree on every result, trap and state |
 
 Fixtures:
 
@@ -316,7 +314,7 @@ cargo +nightly fuzz run -a generate_module -- -max_total_time=60
 Targets: `parse_module`, `execute_module`, `generate_module`, `generate_ops`,
 `lex_wat`, `parse_wat`. `-a` keeps debug assertions, including the flat
 executor's frame check. With `--features instruction-profile`, each completed
-flat call is also replayed under exactly the budget its profile counts, which
+call is also replayed under exactly the budget its profile counts, which
 must complete, and one fewer, which must exhaust. A crash found by fuzzing
 becomes a regression file before it becomes a fix.
 
@@ -326,15 +324,15 @@ one. `generate_ops` gives single instructions edge-case operands, which the othe
 two rarely do. It has its own table of the instruction set, written from the
 spec.
 
-krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
-decodes the same bytes itself, can catch a mistake there. Wasmi and `wasm-smith`
-are dependencies of the fuzz crate alone. The execution targets first edit the
+Wasmi decodes the same bytes itself, so it can catch a mistake in krasm's decoder,
+validator or `ops/` as well as in the engine. Wasmi and `wasm-smith` are
+dependencies of the fuzz crate alone. The execution targets first edit the
 module in two ways. The spec lets float arithmetic return any of several NaNs,
 so they add code that makes each NaN canonical. They also export every memory,
 table and global, to compare their contents after each call. A function
 reference compares only as null or not, since each engine names functions its
-own way. Modules with imports run on krasm's engines only. When Wasmi disagrees,
-the spec decides which is wrong.
+own way. The targets supply no imports, so a module that needs any isn't run; the
+spec suite covers those. When Wasmi disagrees, the spec decides which is wrong.
 
 ## Performance
 
@@ -356,8 +354,8 @@ Measurement protocol:
   workload, and the machine. Small deltas are noise; do not claim them.
 
 Workloads: `cargo bench --bench execution` runs `noop_loop`,
-`fib_iterative`, `fib_recursive`, `memcpy` and `primes` on both engines
-through the `Store` API; `cargo bench --bench validation` times parsing.
+`fib_iterative`, `fib_recursive`, `memcpy` and `primes` through the `Store`
+API; `cargo bench --bench validation` times parsing.
 `scripts/profile_workloads.json` names the CommP and corpus workloads. The
 CommP input is 500,000 bytes of `0x42`, generated locally:
 
@@ -456,16 +454,12 @@ roughly in order of value:
   tests.
 - **Make the flat engine faster** under the measurement protocol, one
   mechanism per PR.
-- **Shrink the structured engine's surface** without changing what it
-  proves: it exists to disagree with the flat engine when the flat engine is
-  wrong.
 
 Work to avoid:
 
-- Landing part of a new proposal, or any opcode without both engines, the
+- Landing part of a new proposal, or any opcode without execution, the
   encoder, validation and a spec file.
-- Optimising the structured engine, or adding to it beyond what the flat
-  engine does.
+- Optimising or extending the structured engine.
 - `unsafe` for a small win, or anywhere a bounds check costs nothing
   measurable.
 - Weakening a limit, a bounds check or a validation rule to make a module

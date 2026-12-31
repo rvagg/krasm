@@ -35,14 +35,10 @@ def source_hashes():
 
 
 def verify(runner, wasm, data, expected):
-    for engine in ("flat", "structured"):
-        process = subprocess.run(
-            [str(runner), "run", str(wasm), "--engine", engine],
-            input=data, capture_output=True, check=True, timeout=120,
-        )
-        if process.stdout.strip() != expected.encode():
-            raise RuntimeError(f"{engine} root mismatch for {len(data)} bytes: {process.stdout!r}")
-    print(f"{len(data)} bytes: matching root in both engines", flush=True)
+    process = subprocess.run([str(runner), "run", str(wasm)], input=data, capture_output=True, check=True, timeout=120)
+    if process.stdout.strip() != expected.encode():
+        raise RuntimeError(f"root mismatch for {len(data)} bytes: {process.stdout!r}")
+    print(f"{len(data)} bytes: matching root", flush=True)
 
 
 def main():

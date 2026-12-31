@@ -1812,7 +1812,6 @@ mod tests {
     fn flat_instance(wat: &str, imports: Option<&ImportObject>) -> (Store, usize) {
         let module = crate::wat::parse(wat).expect("WAT parse failed");
         let mut store = Store::new();
-        store.set_engine(EngineKind::Flat);
         let id = store.create_instance(&module, imports).expect("instantiation failed");
         (store, id)
     }
@@ -1905,7 +1904,6 @@ mod tests {
     fn flat_engine_host_call_round_trip() {
         // wasm (flat) -> host -> resume wasm, through Store::execute
         let mut store = Store::new();
-        store.set_engine(EngineKind::Flat);
         let double = store.wrap(|x: i32| x * 2);
 
         let mut imports = ImportObject::new();
@@ -1928,17 +1926,13 @@ mod tests {
 
     #[test]
     fn flat_engine_cross_module_call() {
-        // Callee instantiated on the structured engine, caller on the flat
-        // engine: the Store's dispatch loop bridges the two.
         let mut store = Store::new();
-        store.set_engine(EngineKind::Structured);
 
         let callee = crate::wat::parse("(module (func (export \"ten\") (result i32) (i32.const 10)))")
             .expect("WAT parse failed");
         let callee_id = store.create_instance(&callee, None).unwrap();
         let ten_addr = store.get_instance(callee_id).unwrap().get_function_addr("ten").unwrap();
 
-        store.set_engine(EngineKind::Flat);
         let mut imports = ImportObject::new();
         imports.add_function("m", "ten", ten_addr);
         let caller = crate::wat::parse(
@@ -1960,219 +1954,199 @@ mod tests {
 
     #[test]
     fn function_calls_use_function_indices_with_mixed_imports() {
-        for engine in [EngineKind::Structured, EngineKind::Flat] {
-            let mut store = Store::new();
-            store.set_engine(engine);
-            let provider = crate::wat::parse(
-                "(module
-                    (memory (export \"memory\") 1)
-                    (global (export \"global\") i32 (i32.const 5))
-                    (table (export \"table\") 1 funcref)
-                    (func (export \"wide\") (param i64) (result i64)
-                        (i64.add (local.get 0) (i64.const 2))))",
-            )
-            .unwrap();
-            let provider_id = store.create_instance(&provider, None).unwrap();
-            let mut imports = ImportObject::new();
-            store.register_exports(provider_id, "env", &mut imports).unwrap();
-            let increment = store.wrap(|x: i32| x + 1);
-            imports.add_function("env", "increment", increment);
-            let consumer = crate::wat::parse(
-                "(module
-                    (type $unary (func (param i32) (result i32)))
-                    (import \"env\" \"memory\" (memory 1))
-                    (import \"env\" \"increment\" (func $increment (param i32) (result i32)))
-                    (import \"env\" \"global\" (global i32))
-                    (import \"env\" \"wide\" (func $wide (param i64) (result i64)))
-                    (import \"env\" \"table\" (table 1 funcref))
-                    (elem (i32.const 0) func $increment)
-                    (func (export \"direct\") (result i32 i64)
-                        (call $increment (i32.const 10)) (call $wide (i64.const 20)))
-                    (func (export \"indirect\") (result i32)
-                        (call_indirect (type $unary) (i32.const 30) (i32.const 0))))",
-            )
-            .unwrap();
-            let id = store.create_instance(&consumer, Some(&imports)).unwrap();
-            assert_eq!(
-                store.invoke_export(id, "direct", vec![], None).unwrap(),
-                vec![Value::I32(11), Value::I64(22)]
-            );
-            assert_eq!(
-                store.invoke_export(id, "indirect", vec![], None).unwrap(),
-                vec![Value::I32(31)]
-            );
-        }
+        let mut store = Store::new();
+        let provider = crate::wat::parse(
+            "(module
+                (memory (export \"memory\") 1)
+                (global (export \"global\") i32 (i32.const 5))
+                (table (export \"table\") 1 funcref)
+                (func (export \"wide\") (param i64) (result i64)
+                    (i64.add (local.get 0) (i64.const 2))))",
+        )
+        .unwrap();
+        let provider_id = store.create_instance(&provider, None).unwrap();
+        let mut imports = ImportObject::new();
+        store.register_exports(provider_id, "env", &mut imports).unwrap();
+        let increment = store.wrap(|x: i32| x + 1);
+        imports.add_function("env", "increment", increment);
+        let consumer = crate::wat::parse(
+            "(module
+                (type $unary (func (param i32) (result i32)))
+                (import \"env\" \"memory\" (memory 1))
+                (import \"env\" \"increment\" (func $increment (param i32) (result i32)))
+                (import \"env\" \"global\" (global i32))
+                (import \"env\" \"wide\" (func $wide (param i64) (result i64)))
+                (import \"env\" \"table\" (table 1 funcref))
+                (elem (i32.const 0) func $increment)
+                (func (export \"direct\") (result i32 i64)
+                    (call $increment (i32.const 10)) (call $wide (i64.const 20)))
+                (func (export \"indirect\") (result i32)
+                    (call_indirect (type $unary) (i32.const 30) (i32.const 0))))",
+        )
+        .unwrap();
+        let id = store.create_instance(&consumer, Some(&imports)).unwrap();
+        assert_eq!(
+            store.invoke_export(id, "direct", vec![], None).unwrap(),
+            vec![Value::I32(11), Value::I64(22)]
+        );
+        assert_eq!(
+            store.invoke_export(id, "indirect", vec![], None).unwrap(),
+            vec![Value::I32(31)]
+        );
     }
 
     #[test]
     fn start_resumes_after_host_and_indirect_foreign_calls() {
-        for (engine, provider_engine) in [
-            (EngineKind::Structured, EngineKind::Flat),
-            (EngineKind::Flat, EngineKind::Structured),
-        ] {
-            let mut store = Store::with_data(Vec::<u32>::new());
-            let advance = store.wrap_with_caller(
-                |caller: &mut Caller<'_, Vec<u32>>, delta: i32| -> Result<i32, RuntimeError> {
-                    let memory = caller.memory_mut().unwrap();
-                    let next = memory.read_u32(0)? + delta as u32;
-                    memory.write_u32(0, next)?;
-                    caller.data_mut().push(next);
-                    Ok(next as i32)
-                },
-            );
-            let mut imports = ImportObject::new();
-            imports.add_function("host", "advance", advance);
-            store.set_engine(provider_engine);
-            let provider = crate::wat::parse(
-                "(module
-                    (import \"host\" \"advance\" (func $advance (param i32) (result i32)))
-                    (memory (export \"memory\") 1)
-                    (data (i32.const 0) \"\\64\")
-                    (func (export \"work\") (result i32)
-                        (i32.add (call $advance (i32.const 20)) (i32.const 1))))",
-            )
+        let mut store = Store::with_data(Vec::<u32>::new());
+        let advance = store.wrap_with_caller(
+            |caller: &mut Caller<'_, Vec<u32>>, delta: i32| -> Result<i32, RuntimeError> {
+                let memory = caller.memory_mut().unwrap();
+                let next = memory.read_u32(0)? + delta as u32;
+                memory.write_u32(0, next)?;
+                caller.data_mut().push(next);
+                Ok(next as i32)
+            },
+        );
+        let mut imports = ImportObject::new();
+        imports.add_function("host", "advance", advance);
+        let provider = crate::wat::parse(
+            "(module
+                (import \"host\" \"advance\" (func $advance (param i32) (result i32)))
+                (memory (export \"memory\") 1)
+                (data (i32.const 0) \"\\64\")
+                (func (export \"work\") (result i32)
+                    (i32.add (call $advance (i32.const 20)) (i32.const 1))))",
+        )
+        .unwrap();
+        let provider_id = store.create_instance(&provider, Some(&imports)).unwrap();
+        store.register_exports(provider_id, "provider", &mut imports).unwrap();
+        let consumer = crate::wat::parse(
+            "(module
+                (type $value (func (result i32)))
+                (import \"host\" \"advance\" (func $advance (param i32) (result i32)))
+                (import \"provider\" \"work\" (func $work (type $value)))
+                (memory 1)
+                (data (i32.const 0) \"\\05\")
+                (table 1 funcref)
+                (elem (i32.const 0) func $work)
+                (func $boot (local $saved i32)
+                    (local.set $saved (call $advance (i32.const 2)))
+                    (i32.store (i32.const 4)
+                        (i32.add (local.get $saved) (call_indirect (type $value) (i32.const 0))))
+                    (drop (call $advance (i32.const 3))))
+                (start $boot)
+                (func (export \"read\") (result i32 i32)
+                    (i32.load (i32.const 0)) (i32.load (i32.const 4))))",
+        )
+        .unwrap();
+        let id = store.create_instance(&consumer, Some(&imports)).unwrap();
+        assert_eq!(
+            store.invoke_export(id, "read", vec![], None).unwrap(),
+            vec![Value::I32(10), Value::I32(128)]
+        );
+        assert_eq!(store.data(), &[7, 120, 10]);
+        let memory = store
+            .get_instance(provider_id)
+            .unwrap()
+            .get_memory_addr("memory")
             .unwrap();
-            let provider_id = store.create_instance(&provider, Some(&imports)).unwrap();
-            store.register_exports(provider_id, "provider", &mut imports).unwrap();
-            store.set_engine(engine);
-            let consumer = crate::wat::parse(
-                "(module
-                    (type $value (func (result i32)))
-                    (import \"host\" \"advance\" (func $advance (param i32) (result i32)))
-                    (import \"provider\" \"work\" (func $work (type $value)))
-                    (memory 1)
-                    (data (i32.const 0) \"\\05\")
-                    (table 1 funcref)
-                    (elem (i32.const 0) func $work)
-                    (func $boot (local $saved i32)
-                        (local.set $saved (call $advance (i32.const 2)))
-                        (i32.store (i32.const 4)
-                            (i32.add (local.get $saved) (call_indirect (type $value) (i32.const 0))))
-                        (drop (call $advance (i32.const 3))))
-                    (start $boot)
-                    (func (export \"read\") (result i32 i32)
-                        (i32.load (i32.const 0)) (i32.load (i32.const 4))))",
-            )
-            .unwrap();
-            let id = store.create_instance(&consumer, Some(&imports)).unwrap();
-            assert_eq!(
-                store.invoke_export(id, "read", vec![], None).unwrap(),
-                vec![Value::I32(10), Value::I32(128)]
-            );
-            assert_eq!(store.data(), &[7, 120, 10]);
-            let memory = store
-                .get_instance(provider_id)
-                .unwrap()
-                .get_memory_addr("memory")
-                .unwrap();
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 120);
-        }
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 120);
     }
 
     #[test]
     fn imported_host_start_has_initialised_caller_memory() {
-        for engine in [EngineKind::Structured, EngineKind::Flat] {
-            let mut store = Store::with_data(0_u32);
-            store.set_engine(engine);
-            let decoy = store.allocate_memory(Memory::new(1, None).unwrap());
-            store.get_memory_mut(decoy).unwrap().write_u32(0, 17).unwrap();
-            let boot = store.wrap_with_caller(|caller: &mut Caller<'_, u32>| -> Result<(), RuntimeError> {
-                let memory = caller.memory_mut().unwrap();
-                let initial = memory.read_u32(0)?;
-                memory.write_u32(0, 42)?;
-                *caller.data_mut() = initial;
-                Ok(())
-            });
-            let mut imports = ImportObject::new();
-            imports.add_function("host", "boot", boot);
-            let module = crate::wat::parse(
-                "(module
-                    (import \"host\" \"boot\" (func $boot))
-                    (memory (export \"memory\") 1)
-                    (data (i32.const 0) \"\\09\")
-                    (start $boot))",
-            )
-            .unwrap();
-            let id = store.create_instance(&module, Some(&imports)).unwrap();
-            let memory = store.get_instance(id).unwrap().get_memory_addr("memory").unwrap();
-            assert_eq!(*store.data(), 9);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 42);
-            assert_eq!(store.get_memory(decoy).unwrap().read_u32(0).unwrap(), 17);
-        }
+        let mut store = Store::with_data(0_u32);
+        let decoy = store.allocate_memory(Memory::new(1, None).unwrap());
+        store.get_memory_mut(decoy).unwrap().write_u32(0, 17).unwrap();
+        let boot = store.wrap_with_caller(|caller: &mut Caller<'_, u32>| -> Result<(), RuntimeError> {
+            let memory = caller.memory_mut().unwrap();
+            let initial = memory.read_u32(0)?;
+            memory.write_u32(0, 42)?;
+            *caller.data_mut() = initial;
+            Ok(())
+        });
+        let mut imports = ImportObject::new();
+        imports.add_function("host", "boot", boot);
+        let module = crate::wat::parse(
+            "(module
+                (import \"host\" \"boot\" (func $boot))
+                (memory (export \"memory\") 1)
+                (data (i32.const 0) \"\\09\")
+                (start $boot))",
+        )
+        .unwrap();
+        let id = store.create_instance(&module, Some(&imports)).unwrap();
+        let memory = store.get_instance(id).unwrap().get_memory_addr("memory").unwrap();
+        assert_eq!(*store.data(), 9);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 42);
+        assert_eq!(store.get_memory(decoy).unwrap().read_u32(0).unwrap(), 17);
     }
 
     #[test]
     fn imported_wasm_start_propagates_traps_and_preserves_side_effects() {
-        for (engine, provider_engine) in [
-            (EngineKind::Structured, EngineKind::Flat),
-            (EngineKind::Flat, EngineKind::Structured),
-        ] {
-            let mut store = Store::with_data(false);
-            let touch = store.wrap_with_caller(|caller: &mut Caller<'_, bool>| -> Result<(), RuntimeError> {
-                let memory = caller.memory_mut().unwrap();
-                memory.write_u32(0, memory.read_u32(0)? + 1)?;
-                if *caller.data() {
-                    return Err(RuntimeError::Trap("host start failed".into()));
-                }
-                Ok(())
-            });
-            let mut imports = ImportObject::new();
-            imports.add_function("host", "touch", touch);
-            store.set_engine(provider_engine);
-            let provider = crate::wat::parse(
-                "(module
-                    (import \"host\" \"touch\" (func $touch))
+        let mut store = Store::with_data(false);
+        let touch = store.wrap_with_caller(|caller: &mut Caller<'_, bool>| -> Result<(), RuntimeError> {
+            let memory = caller.memory_mut().unwrap();
+            memory.write_u32(0, memory.read_u32(0)? + 1)?;
+            if *caller.data() {
+                return Err(RuntimeError::Trap("host start failed".into()));
+            }
+            Ok(())
+        });
+        let mut imports = ImportObject::new();
+        imports.add_function("host", "touch", touch);
+        let provider = crate::wat::parse(
+            "(module
+                (import \"host\" \"touch\" (func $touch))
+                (memory (export \"memory\") 1)
+                (global $divisor (export \"divisor\") (mut i32) (i32.const 1))
+                (func (export \"boot\")
+                    (call $touch)
+                    (drop (i32.div_u (i32.const 1) (global.get $divisor)))
+                    (i32.store (i32.const 4)
+                        (i32.add (i32.load (i32.const 4)) (i32.const 1)))))",
+        )
+        .unwrap();
+        let provider_id = store.create_instance(&provider, Some(&imports)).unwrap();
+        store.register_exports(provider_id, "provider", &mut imports).unwrap();
+        let provider = store.get_instance(provider_id).unwrap();
+        let memory = provider.get_memory_addr("memory").unwrap();
+        let divisor = provider.get_global_addr("divisor").unwrap();
+        let consumer = crate::wat::parse(
+            "(module
+                    (import \"provider\" \"boot\" (func $boot))
                     (memory (export \"memory\") 1)
-                    (global $divisor (export \"divisor\") (mut i32) (i32.const 1))
-                    (func (export \"boot\")
-                        (call $touch)
-                        (drop (i32.div_u (i32.const 1) (global.get $divisor)))
-                        (i32.store (i32.const 4)
-                            (i32.add (i32.load (i32.const 4)) (i32.const 1)))))",
-            )
-            .unwrap();
-            let provider_id = store.create_instance(&provider, Some(&imports)).unwrap();
-            store.register_exports(provider_id, "provider", &mut imports).unwrap();
-            let provider = store.get_instance(provider_id).unwrap();
-            let memory = provider.get_memory_addr("memory").unwrap();
-            let divisor = provider.get_global_addr("divisor").unwrap();
-            store.set_engine(engine);
-            let consumer = crate::wat::parse(
-                "(module
-                        (import \"provider\" \"boot\" (func $boot))
-                        (memory (export \"memory\") 1)
-                        (data (i32.const 0) \"\\ff\")
-                        (start $boot))",
-            )
-            .unwrap();
-            let id = store.create_instance(&consumer, Some(&imports)).unwrap();
-            let consumer_memory = store.get_instance(id).unwrap().get_memory_addr("memory").unwrap();
-            assert_eq!(store.get_memory(consumer_memory).unwrap().read_u32(0).unwrap(), 255);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 1);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
+                    (data (i32.const 0) \"\\ff\")
+                    (start $boot))",
+        )
+        .unwrap();
+        let id = store.create_instance(&consumer, Some(&imports)).unwrap();
+        let consumer_memory = store.get_instance(id).unwrap().get_memory_addr("memory").unwrap();
+        assert_eq!(store.get_memory(consumer_memory).unwrap().read_u32(0).unwrap(), 255);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 1);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
 
-            store.set_global(divisor, Value::I32(0)).unwrap();
-            assert!(matches!(
-                store.create_instance(&consumer, Some(&imports)),
-                Err(RuntimeError::DivisionByZero)
-            ));
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 2);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
+        store.set_global(divisor, Value::I32(0)).unwrap();
+        assert!(matches!(
+            store.create_instance(&consumer, Some(&imports)),
+            Err(RuntimeError::DivisionByZero)
+        ));
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 2);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
 
-            store.set_global(divisor, Value::I32(1)).unwrap();
-            *store.data_mut() = true;
-            assert!(matches!(
-                store.create_instance(&consumer, Some(&imports)),
-                Err(RuntimeError::Trap(_))
-            ));
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 3);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
+        store.set_global(divisor, Value::I32(1)).unwrap();
+        *store.data_mut() = true;
+        assert!(matches!(
+            store.create_instance(&consumer, Some(&imports)),
+            Err(RuntimeError::Trap(_))
+        ));
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 3);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 1);
 
-            *store.data_mut() = false;
-            store.create_instance(&consumer, Some(&imports)).unwrap();
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 4);
-            assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 2);
-        }
+        *store.data_mut() = false;
+        store.create_instance(&consumer, Some(&imports)).unwrap();
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(0).unwrap(), 4);
+        assert_eq!(store.get_memory(memory).unwrap().read_u32(4).unwrap(), 2);
     }
 
     #[test]
@@ -2206,38 +2180,35 @@ mod tests {
                         (elem.drop $later_elem)))",
         )
         .unwrap();
-        for engine in [EngineKind::Structured, EngineKind::Flat] {
-            let mut store = Store::new();
-            store.set_engine(engine);
-            let first = store.create_instance(&module, None).unwrap();
-            let second = store.create_instance(&module, None).unwrap();
-            assert_eq!(
-                store.invoke_export(first, "read", vec![], None).unwrap(),
-                vec![Value::I32(65), Value::I32(7)]
-            );
-            assert!(matches!(
-                store.invoke_export(first, "boot_data", vec![], None),
-                Err(RuntimeError::MemoryError(_))
-            ));
-            assert!(matches!(
-                store.invoke_export(first, "boot_elem", vec![], None),
-                Err(RuntimeError::TableIndexOutOfBounds(_))
-            ));
-            store.invoke_export(first, "consume", vec![], None).unwrap();
-            assert!(matches!(
-                store.invoke_export(first, "consume", vec![], None),
-                Err(RuntimeError::MemoryError(_))
-            ));
-            assert_eq!(
-                store.invoke_export(second, "read", vec![], None).unwrap(),
-                vec![Value::I32(65), Value::I32(7)]
-            );
-            store.invoke_export(second, "consume", vec![], None).unwrap();
-            assert_eq!(
-                store.invoke_export(second, "read", vec![], None).unwrap(),
-                vec![Value::I32(66), Value::I32(7)]
-            );
-        }
+        let mut store = Store::new();
+        let first = store.create_instance(&module, None).unwrap();
+        let second = store.create_instance(&module, None).unwrap();
+        assert_eq!(
+            store.invoke_export(first, "read", vec![], None).unwrap(),
+            vec![Value::I32(65), Value::I32(7)]
+        );
+        assert!(matches!(
+            store.invoke_export(first, "boot_data", vec![], None),
+            Err(RuntimeError::MemoryError(_))
+        ));
+        assert!(matches!(
+            store.invoke_export(first, "boot_elem", vec![], None),
+            Err(RuntimeError::TableIndexOutOfBounds(_))
+        ));
+        store.invoke_export(first, "consume", vec![], None).unwrap();
+        assert!(matches!(
+            store.invoke_export(first, "consume", vec![], None),
+            Err(RuntimeError::MemoryError(_))
+        ));
+        assert_eq!(
+            store.invoke_export(second, "read", vec![], None).unwrap(),
+            vec![Value::I32(65), Value::I32(7)]
+        );
+        store.invoke_export(second, "consume", vec![], None).unwrap();
+        assert_eq!(
+            store.invoke_export(second, "read", vec![], None).unwrap(),
+            vec![Value::I32(66), Value::I32(7)]
+        );
     }
 
     #[test]

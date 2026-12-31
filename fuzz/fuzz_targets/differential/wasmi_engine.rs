@@ -1,9 +1,8 @@
-//! Wasmi as an independent check on krasm's engines.
+//! Wasmi as an independent check on krasm.
 //!
-//! krasm's engines share a decoder, a validator and the operations in `ops/`,
-//! so they agree on any mistake made there. Wasmi shares none of that code. It
-//! decodes the bytes krasm decoded, and must accept them, return the same
-//! results, trap for the same reasons and leave the same state behind.
+//! Wasmi shares none of krasm's code. It decodes the bytes krasm decoded, and
+//! must accept them, return the same results, trap for the same reasons and
+//! leave the same state behind.
 //!
 //! Wasmi can be wrong too: the specification settles a disagreement.
 
@@ -17,9 +16,9 @@ use wasmi::{
     StoreLimitsBuilder, TrapCode, V128, Val,
 };
 
-/// Fuel for instantiation and for each call. Wasmi only runs calls the flat
-/// engine completed within its budget, so running out is rare: this allows ten
-/// units for each of krasm's.
+/// Fuel for instantiation and for each call. Wasmi only runs calls that krasm
+/// completed within its budget, so running out is rare: this allows ten units
+/// for each of krasm's.
 const FUEL: u64 = 10 * super::BUDGET;
 
 /// A module instantiated on Wasmi.
@@ -30,10 +29,10 @@ pub struct WasmiInstance {
 
 impl WasmiInstance {
     /// Instantiate `module` from the `bytes` it was decoded from, given how it
-    /// went on the flat engine. `None` if there is nothing further to compare:
+    /// went on krasm. `None` if there is nothing further to compare:
     /// instantiation trapped, or the module is one that Wasmi may treat
     /// differently.
-    pub fn new(module: &ValidatedModule, bytes: &[u8], flat: Result<(), &RuntimeError>) -> Option<Self> {
+    pub fn new(module: &ValidatedModule, bytes: &[u8], krasm: Result<(), &RuntimeError>) -> Option<Self> {
         if !module.imports.imports.is_empty() {
             return None;
         }
@@ -49,44 +48,44 @@ impl WasmiInstance {
         let mut store = Store::new(&engine, limits);
         store.limiter(|limits| limits);
         store.set_fuel(FUEL).expect("fuel is metered");
-        match (flat, Instance::new(&mut store, &module, &[])) {
+        match (krasm, Instance::new(&mut store, &module, &[])) {
             (Ok(()), Ok(instance)) => Some(WasmiInstance { store, instance }),
-            (Err(flat), Err(wasmi)) => {
-                assert_same_trap(flat, trap_code(&wasmi), "instantiation");
+            (Err(krasm), Err(wasmi)) => {
+                assert_same_trap(krasm, trap_code(&wasmi), "instantiation");
                 None
             }
-            (flat, wasmi) => panic!("engines disagree on instantiation: flat {flat:?}, Wasmi {wasmi:?}"),
+            (krasm, wasmi) => panic!("engines disagree on instantiation: krasm {krasm:?}, Wasmi {wasmi:?}"),
         }
     }
 
-    /// Call the export `name` and panic unless the outcome matches the flat
-    /// engine's. `None` if Wasmi ran out of fuel or stack: its state may differ
+    /// Call the export `name` and panic unless the outcome matches krasm's.
+    /// `None` if Wasmi ran out of fuel or stack: its state may differ
     /// from then on.
-    pub fn check(mut self, name: &str, args: &[Value], flat: &Result<Vec<Value>, RuntimeError>) -> Option<Self> {
+    pub fn check(mut self, name: &str, args: &[Value], krasm: &Result<Vec<Value>, RuntimeError>) -> Option<Self> {
         let func = (self.instance.get_func(&self.store, name)).expect("Wasmi has every export");
         let args: Vec<Val> = args.iter().map(to_wasmi).collect();
         let results = func.ty(&self.store).results().len();
         let mut results = vec![Val::I32(0); results];
 
         self.store.set_fuel(FUEL).expect("fuel is metered");
-        match (flat, func.call(&mut self.store, &args, &mut results)) {
-            (Ok(flat), Ok(())) => assert!(
-                flat.len() == results.len() && flat.iter().zip(&results).all(|(f, w)| same_value(f, w)),
-                "engines disagree on {name}: flat {flat:?}, Wasmi {results:?}"
+        match (krasm, func.call(&mut self.store, &args, &mut results)) {
+            (Ok(krasm), Ok(())) => assert!(
+                krasm.len() == results.len() && krasm.iter().zip(&results).all(|(k, w)| same_value(k, w)),
+                "engines disagree on {name}: krasm {krasm:?}, Wasmi {results:?}"
             ),
-            (flat, Err(error)) => match (flat, trap_code(&error)) {
+            (krasm, Err(error)) => match (krasm, trap_code(&error)) {
                 (_, TrapCode::OutOfFuel | TrapCode::StackOverflow) => return None,
-                (Err(flat), code) => assert_same_trap(flat, code, name),
-                (Ok(flat), code) => panic!("engines disagree on {name}: flat {flat:?}, Wasmi {code:?}"),
+                (Err(krasm), code) => assert_same_trap(krasm, code, name),
+                (Ok(krasm), code) => panic!("engines disagree on {name}: krasm {krasm:?}, Wasmi {code:?}"),
             },
-            (Err(flat), Ok(())) => panic!("engines disagree on {name}: flat {flat}, Wasmi {results:?}"),
+            (Err(krasm), Ok(())) => panic!("engines disagree on {name}: krasm {krasm}, Wasmi {results:?}"),
         }
         Some(self)
     }
 
     /// Panic unless the memory, table or global exported as `name` holds what
-    /// it does on the flat engine `after` a call.
-    pub fn check_state(&self, name: &str, flat: &State<Value>, after: &str) {
+    /// it does on krasm `after` a call.
+    pub fn check_state(&self, name: &str, krasm: &State<Value>, after: &str) {
         let export = (self.instance.get_export(&self.store, name)).expect("Wasmi has every export");
         let wasmi = match export {
             Extern::Table(table) => {
@@ -97,7 +96,7 @@ impl WasmiInstance {
             Extern::Global(global) => State::Global(global.get(&self.store)),
             Extern::Func(_) => unreachable!("a function holds no state"),
         };
-        flat.assert_same("Wasmi", &wasmi, same_value, format_args!("{name} after {after}"));
+        krasm.assert_same(&wasmi, same_value, format_args!("{name} after {after}"));
     }
 }
 
@@ -112,6 +111,9 @@ fn config() -> Config {
         .wasm_wide_arithmetic(false)
         .wasm_relaxed_simd(false)
         .consume_fuel(true)
+        // As deep as krasm goes, or deep recursion would go unchecked.
+        .set_max_recursion_depth(100_000)
+        .set_max_stack_height(128 << 20)
         // Translate up front, so Wasmi's own limits show before any call.
         .compilation_mode(CompilationMode::Eager);
     config
@@ -142,8 +144,8 @@ fn trap_code(error: &Error) -> TrapCode {
     }
 }
 
-fn assert_same_trap(flat: &RuntimeError, wasmi: TrapCode, what: &str) {
-    let same = match flat {
+fn assert_same_trap(krasm: &RuntimeError, wasmi: TrapCode, what: &str) {
+    let same = match krasm {
         RuntimeError::Trap(message) => message == "unreachable" && wasmi == TrapCode::UnreachableCodeReached,
         RuntimeError::DivisionByZero => wasmi == TrapCode::IntegerDivisionByZero,
         RuntimeError::IntegerOverflow => wasmi == TrapCode::IntegerOverflow,
@@ -157,7 +159,10 @@ fn assert_same_trap(flat: &RuntimeError, wasmi: TrapCode, what: &str) {
         RuntimeError::IndirectCallTypeMismatch { .. } => wasmi == TrapCode::BadSignature,
         _ => false,
     };
-    assert!(same, "engines trap differently in {what}: flat {flat}, Wasmi {wasmi:?}");
+    assert!(
+        same,
+        "engines trap differently in {what}: krasm {krasm}, Wasmi {wasmi:?}"
+    );
 }
 
 fn to_wasmi(value: &Value) -> Val {
@@ -175,15 +180,15 @@ fn to_wasmi(value: &Value) -> Val {
 
 /// Equal values, comparing floats by bits. Function references name different
 /// stores, so only their nullness compares.
-fn same_value(flat: &Value, wasmi: &Val) -> bool {
-    match (flat, wasmi) {
-        (Value::I32(f), Val::I32(w)) => f == w,
-        (Value::I64(f), Val::I64(w)) => f == w,
-        (Value::F32(f), Val::F32(w)) => f.to_bits() == w.to_bits(),
-        (Value::F64(f), Val::F64(w)) => f.to_bits() == w.to_bits(),
-        (Value::V128(f), Val::V128(w)) => u128::from_le_bytes(*f) == w.as_u128(),
-        (Value::FuncRef(f), Val::FuncRef(w)) => f.is_none() == w.is_null(),
-        (Value::ExternRef(f), Val::ExternRef(w)) => f.is_none() == w.is_null(),
+fn same_value(krasm: &Value, wasmi: &Val) -> bool {
+    match (krasm, wasmi) {
+        (Value::I32(k), Val::I32(w)) => k == w,
+        (Value::I64(k), Val::I64(w)) => k == w,
+        (Value::F32(k), Val::F32(w)) => k.to_bits() == w.to_bits(),
+        (Value::F64(k), Val::F64(w)) => k.to_bits() == w.to_bits(),
+        (Value::V128(k), Val::V128(w)) => u128::from_le_bytes(*k) == w.as_u128(),
+        (Value::FuncRef(k), Val::FuncRef(w)) => k.is_none() == w.is_null(),
+        (Value::ExternRef(k), Val::ExternRef(w)) => k.is_none() == w.is_null(),
         _ => false,
     }
 }

@@ -6,7 +6,7 @@
 //! here runs enough of them to overflow the host stack if their frames were to
 //! stay. An overflow aborts the test process.
 
-use krasm::{EngineKind, Store, Value};
+use krasm::{Store, Value};
 use std::thread;
 
 const HOST_STACK: usize = 1 << 20;
@@ -16,7 +16,6 @@ fn run(source: &str, argument: i32) -> Vec<Value> {
     let module = krasm::wat::parse(source).unwrap();
     let guest = move || {
         let mut store = Store::new();
-        store.set_engine(EngineKind::Flat);
         let id = store.create_instance(&module, None).unwrap();
         store
             .invoke_export(id, "run", vec![Value::I32(argument)], None)

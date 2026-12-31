@@ -275,24 +275,19 @@ def qualify(name, krasm, registry):
         input_path = report_dir / (identifier + ".input")
         input_path.write_bytes(data)
         oracle = subprocess.run([record["native"], *args], input=data, capture_output=True, timeout=120, check=True).stdout
-        timings = {}
-        output = None
-        for engine in ("structured", "flat"):
-            start = time.perf_counter()
-            result = subprocess.run([str(krasm), "run", str(module), "--engine", engine, "--", *args], input=data, capture_output=True, timeout=120)
-            (report_dir / f"{identifier}-{engine}.stderr").write_bytes(result.stderr)
-            if result.returncode:
-                raise RuntimeError(f"{identifier}/{engine}: {result.stderr.decode(errors='replace')}")
-            if identifier == "zstd-compress":
-                decoded = subprocess.run([record["native"], "decompress"], input=result.stdout, capture_output=True, check=True).stdout
-                if decoded != data:
-                    raise RuntimeError("native zstd cannot round-trip guest compression")
-            elif result.stdout != oracle:
-                raise RuntimeError(f"native output mismatch: {identifier}/{engine}")
-            if output is not None and output != result.stdout:
-                raise RuntimeError(f"engine output mismatch: {identifier}")
-            output = result.stdout
-            timings[engine] = time.perf_counter() - start
+        start = time.perf_counter()
+        result = subprocess.run([str(krasm), "run", str(module), "--", *args], input=data, capture_output=True, timeout=120)
+        seconds = time.perf_counter() - start
+        (report_dir / f"{identifier}.stderr").write_bytes(result.stderr)
+        if result.returncode:
+            raise RuntimeError(f"{identifier}: {result.stderr.decode(errors='replace')}")
+        output = result.stdout
+        if identifier == "zstd-compress":
+            decoded = subprocess.run([record["native"], "decompress"], input=output, capture_output=True, check=True).stdout
+            if decoded != data:
+                raise RuntimeError("native zstd cannot round-trip guest compression")
+        elif output != oracle:
+            raise RuntimeError(f"native output mismatch: {identifier}")
         expected = hashlib.sha256(output).hexdigest()
         previous = registry["workloads"].get(identifier)
         if previous and previous["expected_stdout_sha256"] != expected:
@@ -302,8 +297,8 @@ def qualify(name, krasm, registry):
                                "input": str(input_path.relative_to(ROOT)), "input_sha256": sha(input_path), "args": args,
                                "expected_stdout_sha256": expected, "build_provenance": record}
         (report_dir / (identifier + ".stdout")).write_bytes(output)
-        save(report_dir / (identifier + ".json"), {"seconds": timings, "stdout_sha256": expected, "oracle": "native round-trip" if identifier == "zstd-compress" else "native exact bytes"})
-        print(f"Qualified {identifier}: {timings}", flush=True)
+        save(report_dir / (identifier + ".json"), {"seconds": seconds, "stdout_sha256": expected, "oracle": "native round-trip" if identifier == "zstd-compress" else "native exact bytes"})
+        print(f"Qualified {identifier}: {seconds:.2f}s", flush=True)
     registry["workloads"].update(entries)
 
 

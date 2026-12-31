@@ -240,7 +240,6 @@ def prepare(args, output, workload):
         "workload_metadata_sha256": workload["metadata_sha256"],
         "registry_sha256": workload["registry_sha256"],
         "guest_build_provenance": workload["build_provenance"],
-        "engine": args.engine,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "host": platform.uname()._asdict(),
         "cpu": args.cpu,
@@ -262,8 +261,8 @@ def prepare(args, output, workload):
     return binary, manifest
 
 
-def invocation(binary, output, engine, workload, instruction_profile=None):
-    command = [str(binary), "run", str(output / workload["wasm"].name), "--engine", engine]
+def invocation(binary, output, workload, instruction_profile=None):
+    command = [str(binary), "run", str(output / workload["wasm"].name)]
     if instruction_profile is not None:
         command += ["--instruction-profile", str(instruction_profile)]
     if workload["args"]:
@@ -293,7 +292,6 @@ def benchmark(args, output, binary, manifest, workload):
             required = {
                 "binary_sha256": digest(binaries["baseline"]),
                 "mode": "bench",
-                "engine": args.engine,
                 "fixture_sha256": manifest["fixture_sha256"],
             }
             for key, expected in required.items():
@@ -321,7 +319,7 @@ def benchmark(args, output, binary, manifest, workload):
                 raise RuntimeError(f"{workload['name']} comparisons require an adjacent baseline manifest.json")
             baseline_provenance = {"manifest_verified": False, "reason": "no adjacent manifest.json"}
             print("Warning: baseline provenance unverified; only its binary hash is recorded.")
-    commands = {name: invocation(path, output, args.engine, workload) for name, path in binaries.items()}
+    commands = {name: invocation(path, output, workload) for name, path in binaries.items()}
     data = (output / workload["input"].name).read_bytes()
     report = {
         "method": "whole-process wall time, including launch and WASI I/O; no debugger",
@@ -387,7 +385,7 @@ def sample(args, output, binary, manifest, workload):
         command = [
             "gdb", "-q", "-nx", "-batch", "-iex", "set auto-load python-scripts off",
             "-ex", f"python exec(compile(open({str(worker)!r}).read(), {str(worker)!r}, 'exec'))",
-            "--args", *invocation(binary, output, args.engine, workload),
+            "--args", *invocation(binary, output, workload),
         ]
         with (output / f"gdb-{number}.log").open("w") as log:
             subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=120, check=True)
@@ -432,7 +430,7 @@ def sample(args, output, binary, manifest, workload):
 
 def collect(args, output, binary, manifest, workload):
     profile_path = output / "instructions.json"
-    command = invocation(binary, output, "flat", workload, profile_path)
+    command = invocation(binary, output, workload, profile_path)
     result = subprocess.run(
         command, input=(output / workload["input"].name).read_bytes(),
         capture_output=True, timeout=120,
@@ -530,7 +528,6 @@ def main():
     for name in ("bench", "sample", "collect"):
         mode = modes.add_parser(name)
         mode.add_argument("--cpu", type=int, required=name != "collect", help="allowed logical CPU to pin execution to")
-        mode.add_argument("--engine", choices=("flat",) if name == "collect" else ("flat", "structured"), default="flat")
         mode.add_argument("--registry", type=Path, default=WORKLOADS,
                           help="workload registry JSON; artifact paths are relative to the repository root")
         selector = mode.add_mutually_exclusive_group()

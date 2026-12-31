@@ -666,6 +666,7 @@ mod tests {
                 .inst(InstructionKind::I32Const { value: 42 })
                 .inst(InstructionKind::I32Const { value: 0 })
                 .inst(InstructionKind::I32DivS)
+                .returns(vec![ValueType::I32])
                 .expect_error("integer divide by zero");
         }
 
@@ -675,6 +676,7 @@ mod tests {
                 .inst(InstructionKind::I32Const { value: i32::MIN })
                 .inst(InstructionKind::I32Const { value: -1 })
                 .inst(InstructionKind::I32DivS)
+                .returns(vec![ValueType::I32])
                 .expect_error("integer overflow");
         }
 
@@ -796,6 +798,7 @@ mod tests {
                 .inst(InstructionKind::I32Const { value: 42 })
                 .inst(InstructionKind::I32Const { value: 0 })
                 .inst(InstructionKind::I32DivU)
+                .returns(vec![ValueType::I32])
                 .expect_error("integer divide by zero");
         }
 
@@ -835,6 +838,7 @@ mod tests {
                 .inst(InstructionKind::I32Const { value: 42 })
                 .inst(InstructionKind::I32Const { value: 0 })
                 .inst(InstructionKind::I32RemS)
+                .returns(vec![ValueType::I32])
                 .expect_error("integer divide by zero");
         }
 
@@ -864,6 +868,7 @@ mod tests {
                 .inst(InstructionKind::I32Const { value: 42 })
                 .inst(InstructionKind::I32Const { value: 0 })
                 .inst(InstructionKind::I32RemU)
+                .returns(vec![ValueType::I32])
                 .expect_error("integer divide by zero");
         }
 
@@ -1010,6 +1015,7 @@ mod tests {
                 .inst(InstructionKind::I64Const { value: i64::MIN })
                 .inst(InstructionKind::I64Const { value: -1 })
                 .inst(InstructionKind::I64DivS)
+                .returns(vec![ValueType::I64])
                 .expect_error("integer overflow");
         }
 
@@ -1019,6 +1025,7 @@ mod tests {
                 .inst(InstructionKind::I64Const { value: 42 })
                 .inst(InstructionKind::I64Const { value: 0 })
                 .inst(InstructionKind::I64DivS)
+                .returns(vec![ValueType::I64])
                 .expect_error("integer divide by zero");
         }
 
@@ -1058,6 +1065,7 @@ mod tests {
                 .inst(InstructionKind::I64Const { value: 42 })
                 .inst(InstructionKind::I64Const { value: 0 })
                 .inst(InstructionKind::I64DivU)
+                .returns(vec![ValueType::I64])
                 .expect_error("integer divide by zero");
         }
 
@@ -1087,6 +1095,7 @@ mod tests {
                 .inst(InstructionKind::I64Const { value: 42 })
                 .inst(InstructionKind::I64Const { value: 0 })
                 .inst(InstructionKind::I64RemS)
+                .returns(vec![ValueType::I64])
                 .expect_error("integer divide by zero");
         }
 
@@ -1116,6 +1125,7 @@ mod tests {
                 .inst(InstructionKind::I64Const { value: 42 })
                 .inst(InstructionKind::I64Const { value: 0 })
                 .inst(InstructionKind::I64RemU)
+                .returns(vec![ValueType::I64])
                 .expect_error("integer divide by zero");
         }
     }
@@ -1621,6 +1631,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 42 })
             .inst(InstructionKind::I32Const { value: 0 })
             .inst(InstructionKind::I32DivS)
+            .returns(vec![ValueType::I32])
             .expect_error("integer divide by zero");
     }
 
@@ -1631,6 +1642,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: i32::MIN })
             .inst(InstructionKind::I32Const { value: -1 })
             .inst(InstructionKind::I32DivS)
+            .returns(vec![ValueType::I32])
             .expect_error("integer overflow");
     }
 
@@ -1725,6 +1737,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 42 })
             .inst(InstructionKind::I32Const { value: 0 })
             .inst(InstructionKind::I32RemU)
+            .returns(vec![ValueType::I32])
             .expect_error("integer divide by zero");
     }
 
@@ -1734,6 +1747,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 42 })
             .inst(InstructionKind::I32Const { value: 0 })
             .inst(InstructionKind::I32DivU)
+            .returns(vec![ValueType::I32])
             .expect_error("integer divide by zero");
     }
 
@@ -1774,6 +1788,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 42 })
             .inst(InstructionKind::I32Const { value: 0 })
             .inst(InstructionKind::I32RemS)
+            .returns(vec![ValueType::I32])
             .expect_error("integer divide by zero");
     }
 
@@ -1845,6 +1860,7 @@ mod tests {
             .inst(InstructionKind::I64Const { value: i64::MIN })
             .inst(InstructionKind::I64Const { value: -1 })
             .inst(InstructionKind::I64DivS)
+            .returns(vec![ValueType::I64])
             .expect_error("integer overflow");
     }
 
@@ -1886,6 +1902,7 @@ mod tests {
             .inst(InstructionKind::I64Const { value: 42 })
             .inst(InstructionKind::I64Const { value: 0 })
             .inst(InstructionKind::I64DivS)
+            .returns(vec![ValueType::I64])
             .expect_error("integer divide by zero");
     }
 
@@ -1895,6 +1912,7 @@ mod tests {
             .inst(InstructionKind::I64Const { value: 42 })
             .inst(InstructionKind::I64Const { value: 0 })
             .inst(InstructionKind::I64DivU)
+            .returns(vec![ValueType::I64])
             .expect_error("integer divide by zero");
     }
 
@@ -1904,6 +1922,7 @@ mod tests {
             .inst(InstructionKind::I64Const { value: 42 })
             .inst(InstructionKind::I64Const { value: 0 })
             .inst(InstructionKind::I64RemS)
+            .returns(vec![ValueType::I64])
             .expect_error("integer divide by zero");
     }
 
@@ -1913,6 +1932,7 @@ mod tests {
             .inst(InstructionKind::I64Const { value: 42 })
             .inst(InstructionKind::I64Const { value: 0 })
             .inst(InstructionKind::I64RemU)
+            .returns(vec![ValueType::I64])
             .expect_error("integer divide by zero");
     }
 

@@ -2,7 +2,7 @@
 
 use krasm::runtime::bytecode::Op;
 use krasm::runtime::imports::ImportObject;
-use krasm::{EngineKind, RuntimeError, Store, Value};
+use krasm::{RuntimeError, Store, Value};
 
 fn instantiate(store: &mut Store, source: &str, imports: Option<&ImportObject>) -> usize {
     store
@@ -172,10 +172,6 @@ fn profile_preserves_float_bits_and_memory_immediates() {
     assert_eq!(ops[2]["immediates"], 0x8000000000000000u64);
     assert_eq!(ops[5]["immediates"], serde_json::json!({"align": 1, "offset": 12}));
     assert!(profile.functions[0].counts.iter().all(|count| *count == 0));
-    let mut structured = Store::new();
-    structured.set_engine(EngineKind::Structured);
-    let id = instantiate(&mut structured, "(module)", None);
-    assert!(structured.get_instance(id).unwrap().instruction_profile().is_none());
 }
 
 #[test]

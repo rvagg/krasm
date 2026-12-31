@@ -1,17 +1,16 @@
-//! Differential execution: run a module's exports on both engines, and on
-//! Wasmi, and require the same outcome from each.
+//! Differential execution: run a module's exports on krasm and on Wasmi, and
+//! require the same outcome from each.
 //!
-//! The structured engine executes tagged values and checks their types as it
-//! goes; the flat engine trusts validation and the typed compiler. Agreement
-//! on every result and trap is evidence that the flat engine's assumptions
-//! hold, including the shared instruction signature tables. Wasmi checks what
-//! the two have in common (see [`wasmi_engine`]).
+//! krasm's engine trusts validation and the typed compiler: it executes untagged
+//! words and rechecks no types. Wasmi shares none of krasm's code, so agreement on
+//! every result and trap is evidence that this trust is earned, and that the
+//! decoder and the operations are right (see [`wasmi_engine`]).
 //!
 //! After instantiation and after each call, every memory, table and global must
-//! match too (see [`state`]). Every engine runs the module with its NaNs made
+//! match too (see [`state`]). Both engines run the module with its NaNs made
 //! canonical, so that each result has one right answer (see [`nan`]).
 //!
-//! With `instruction-profile`, each flat call is also checked against the
+//! With `instruction-profile`, each krasm call is also checked against the
 //! budget it should need: exactly the ops the profile counts.
 
 mod nan;
@@ -20,15 +19,15 @@ mod state;
 mod wasmi_engine;
 
 use krasm::parser::module::{ExportIndex, ValueType};
-use krasm::{EngineKind, RuntimeError, Store, ValidatedModule, Value};
+use krasm::{RuntimeError, Store, ValidatedModule, Value};
 use state::State;
 use wasmi_engine::WasmiInstance;
 
-/// Instruction budget per call. The engines count different units, so they
-/// exhaust at different points; comparison stops at the first exhaustion.
+/// Instruction budget per krasm call. Wasmi's fuel counts different units, so
+/// comparison stops when krasm exhausts it.
 const BUDGET: u64 = 100_000;
 
-/// Invoke every exported function on every engine with `args(params)` and
+/// Invoke every exported function on both engines with `args(params)` and
 /// panic on any difference in results, trap kinds or the state left behind.
 /// `bytes` is the binary `module` was decoded from; only its limits may have
 /// been tightened since.
@@ -36,43 +35,26 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
     let Some((module, bytes)) = rewrite::prepare(module, bytes) else {
         return;
     };
-    let mut stores = [EngineKind::Structured, EngineKind::Flat].map(|engine| {
-        let mut store = Store::new();
-        store.set_engine(engine);
-        store
-    });
-    let [structured, flat] = &mut stores;
-    let (structured_id, flat_id) = match (
-        structured.create_instance(&module, None),
-        flat.create_instance(&module, None),
-    ) {
-        (Ok(s), Ok(f)) => (s, f),
-        (Err(s), Err(f)) => {
-            assert_same_trap(&s, &f, "instantiation");
-            WasmiInstance::new(&module, &bytes, Err(&f));
-            return;
-        }
-        (s, f) => panic!("engines disagree on instantiation: structured {s:?}, flat {f:?}"),
+    let mut store = Store::new();
+    let instantiated = store.create_instance(&module, None);
+    let mut wasmi = WasmiInstance::new(&module, &bytes, instantiated.as_ref().map(|_| ()));
+    let Ok(id) = instantiated else {
+        return;
     };
-    let mut wasmi = WasmiInstance::new(&module, &bytes, Ok(()));
-    // The memories, tables and globals that every engine holds after a call.
+    // The memories, tables and globals that both engines hold after a call.
     // One with several names is compared by each, as an engine could be wrong
     // about what any of them refers to.
-    let compare_state = |structured: &Store, flat: &Store, wasmi: Option<&WasmiInstance>, after: &str| {
+    let compare_state = |store: &Store, wasmi: Option<&WasmiInstance>, after: &str| {
+        let Some(wasmi) = wasmi else {
+            return;
+        };
         for export in &module.exports.exports {
-            let name = &export.name;
-            let Some(f) = State::read(flat, flat_id, export) else {
-                continue;
-            };
-            if let Some(s) = State::read(structured, structured_id, export) {
-                f.assert_same("structured", &s, same_value, format_args!("{name} after {after}"));
-            }
-            if let Some(wasmi) = wasmi {
-                wasmi.check_state(name, &f, after);
+            if let Some(krasm) = State::read(store, id, export) {
+                wasmi.check_state(&export.name, &krasm, after);
             }
         }
     };
-    compare_state(structured, flat, wasmi.as_ref(), "instantiation");
+    compare_state(&store, wasmi.as_ref(), "instantiation");
     #[cfg(feature = "instruction-profile")]
     let mut oracle = budget::Oracle::new(&module);
 
@@ -84,27 +66,22 @@ pub fn compare_engines(module: &ValidatedModule, bytes: &[u8], mut args: impl Fn
             continue;
         };
         let args = args(&func_type.parameters);
-        let s = structured.invoke_export(structured_id, &export.name, args.clone(), Some(BUDGET));
         #[cfg(feature = "instruction-profile")]
-        let before = budget::executed(flat, flat_id);
-        let f = flat.invoke_export(flat_id, &export.name, args.clone(), Some(BUDGET));
+        let before = budget::executed(&store, id);
+        let krasm = store.invoke_export(id, &export.name, args.clone(), Some(BUDGET));
+        if exhausted(&krasm) {
+            // The call stopped part way, so the state it left has no match.
+            return;
+        }
         #[cfg(feature = "instruction-profile")]
-        if !exhausted(&f) {
-            oracle.check(&export.name, args.clone(), &f, budget::executed(flat, flat_id) - before);
-        }
-        match (&s, &f) {
-            // Exhaustion depends on how each engine counts; state may differ after it.
-            _ if exhausted(&s) || exhausted(&f) => return,
-            (Ok(s), Ok(f)) => assert!(
-                s.len() == f.len() && s.iter().zip(f).all(|(s, f)| same_value(s, f)),
-                "engines disagree on {}: structured {s:?}, flat {f:?}",
-                export.name
-            ),
-            (Err(s), Err(f)) => assert_same_trap(s, f, &export.name),
-            _ => panic!("engines disagree on {}: structured {s:?}, flat {f:?}", export.name),
-        }
-        wasmi = wasmi.and_then(|wasmi| wasmi.check(&export.name, &args, &f));
-        compare_state(structured, flat, wasmi.as_ref(), &export.name);
+        oracle.check(
+            &export.name,
+            args.clone(),
+            &krasm,
+            budget::executed(&store, id) - before,
+        );
+        wasmi = wasmi.and_then(|wasmi| wasmi.check(&export.name, &args, &krasm));
+        compare_state(&store, wasmi.as_ref(), &export.name);
     }
 }
 
@@ -115,38 +92,21 @@ fn exhausted(outcome: &Result<Vec<Value>, RuntimeError>) -> bool {
     )
 }
 
-/// Traps agree on kind; message wording may differ between engines.
-fn assert_same_trap(s: &RuntimeError, f: &RuntimeError, what: &str) {
-    assert!(
-        std::mem::discriminant(s) == std::mem::discriminant(f),
-        "engines trap differently in {what}: structured {s}, flat {f}"
-    );
-}
-
-/// Equal values, comparing floats by bits so NaN payloads must match too.
-fn same_value(s: &Value, f: &Value) -> bool {
-    match (s, f) {
-        (Value::F32(s), Value::F32(f)) => s.to_bits() == f.to_bits(),
-        (Value::F64(s), Value::F64(f)) => s.to_bits() == f.to_bits(),
-        _ => s == f,
-    }
-}
-
 #[cfg(feature = "instruction-profile")]
 mod budget {
-    use krasm::{EngineKind, RuntimeError, Store, ValidatedModule, Value};
+    use krasm::{RuntimeError, Store, ValidatedModule, Value};
 
     /// Budget the instance has spent: each op's count times its weight.
     pub fn executed(store: &Store, id: usize) -> u64 {
         let instance = store.get_instance(id).expect("instance exists");
-        let profile = instance.instruction_profile().expect("flat instances are profiled");
+        let profile = instance.instruction_profile().expect("the flat engine is profiled");
         (profile.functions.iter())
             .flat_map(|f| f.ops.iter().zip(f.counts))
             .map(|(op, count)| u64::from(op.weight()) * count)
             .sum()
     }
 
-    /// Replays the calls made so far on fresh flat instances, under exact
+    /// Replays the calls made so far on fresh instances, under exact
     /// budgets, so each replay starts from the state the original call saw.
     pub struct Oracle<'m> {
         module: &'m ValidatedModule,
@@ -164,7 +124,6 @@ mod budget {
         /// The state after the calls so far, with no budget applied.
         fn replay(&self) -> (Store, usize) {
             let mut store = Store::new();
-            store.set_engine(EngineKind::Flat);
             let id = store.create_instance(self.module, None).expect("instantiated before");
             for (name, args) in &self.calls {
                 let _ = store.invoke_export(id, name, args.clone(), None);
@@ -188,14 +147,22 @@ mod budget {
                 let (mut store, id) = self.replay();
                 match store.invoke_export(id, name, args.clone(), Some(count)) {
                     Ok(results) => assert!(
-                        results.len() == expected.len()
-                            && results.iter().zip(expected).all(|(a, b)| super::same_value(a, b)),
+                        results.len() == expected.len() && results.iter().zip(expected).all(|(a, b)| same_value(a, b)),
                         "{name} returned {results:?} under its exact budget {count}, {expected:?} without"
                     ),
                     Err(error) => panic!("{name} failed under its exact budget {count}: {error}"),
                 }
             }
             self.calls.push((name.to_string(), args));
+        }
+    }
+
+    /// Equal values, comparing floats by bits so NaN payloads must match too.
+    fn same_value(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::F32(a), Value::F32(b)) => a.to_bits() == b.to_bits(),
+            (Value::F64(a), Value::F64(b)) => a.to_bits() == b.to_bits(),
+            _ => a == b,
         }
     }
 }
