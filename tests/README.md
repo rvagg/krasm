@@ -23,9 +23,9 @@ cargo test
 
 ### Execution Tests
 
-Every WAST file and WASI scenario runs explicitly on both structured and flat
-engines, independently of the library default. WASI filesystem cases own isolated
-temporary directories so the engine cases can run concurrently.
+Every WAST file and WASI scenario runs on the flat engine, the library default.
+WASI filesystem cases own isolated temporary directories so that they can run
+concurrently.
 
 ```bash
 cargo test --test wast_tests
@@ -42,7 +42,7 @@ cargo test utf8_validation
 ## Adding New Tests
 
 For runtime regressions, add a `.wast` file to `regressions/`; the native runner
-discovers it at compilation and runs both engines. `build.rs` watches the `spec/`
+discovers it at compilation. `build.rs` watches the `spec/`
 and `regressions/` directories, so fixture-only additions, renames and removals
 refresh the test list automatically. Keep upstream fixtures pinned.
 

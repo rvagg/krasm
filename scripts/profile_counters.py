@@ -85,7 +85,7 @@ def measure(binary, workload, scratch, events, validate_output):
     """Run once under perf stat; return wall milliseconds and counter values."""
     counters = scratch / "perf.csv"
     command = ["perf", "stat", "-x", ",", "-o", str(counters), "-e", ",".join(events), "--",
-               str(binary), "run", str(workload["wasm"]), "--engine", "flat"]
+               str(binary), "run", str(workload["wasm"])]
     if workload["args"]:
         command += ["--", *workload["args"]]
     data = workload["input"].read_bytes()

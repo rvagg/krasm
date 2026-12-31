@@ -4,7 +4,7 @@
 //! and overall execution throughput.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use krasm::{EngineKind, Store, ValidatedModule, Value};
+use krasm::{Store, ValidatedModule, Value};
 use std::hint::black_box;
 
 /// Load and parse a WAT module from benches/modules/
@@ -15,9 +15,8 @@ fn load_module(name: &str) -> ValidatedModule {
 }
 
 /// Create a store and instantiate a module
-fn instantiate(module: &ValidatedModule, engine: EngineKind) -> (Store, usize) {
+fn instantiate(module: &ValidatedModule) -> (Store, usize) {
     let mut store = Store::new();
-    store.set_engine(engine);
     let instance_id = store.create_instance(module, None).expect("Failed to instantiate");
     (store, instance_id)
 }
@@ -33,11 +32,11 @@ fn execute(
 }
 
 /// Verify module correctness before benchmarking
-fn verify_modules(engine: EngineKind) {
+fn verify_modules() {
     // noop_loop: run(n) should return n
     {
         let module = load_module("noop_loop");
-        let (mut store, instance_id) = instantiate(&module, engine);
+        let (mut store, instance_id) = instantiate(&module);
         let result = execute(&mut store, instance_id, "run", vec![Value::I32(1000)]).unwrap();
         assert_eq!(result, vec![Value::I32(1000)], "noop_loop(1000) should be 1000");
     }
@@ -45,7 +44,7 @@ fn verify_modules(engine: EngineKind) {
     // fib_iterative: verify known values
     {
         let module = load_module("fib_iterative");
-        let (mut store, instance_id) = instantiate(&module, engine);
+        let (mut store, instance_id) = instantiate(&module);
 
         let cases = [(0, 0), (1, 1), (10, 55), (20, 6765), (40, 102334155)];
         for (n, expected) in cases {
@@ -63,7 +62,7 @@ fn verify_modules(engine: EngineKind) {
     // fib_recursive: verify known values
     {
         let module = load_module("fib_recursive");
-        let (mut store, instance_id) = instantiate(&module, engine);
+        let (mut store, instance_id) = instantiate(&module);
 
         let cases = [(0, 0), (1, 1), (10, 55), (20, 6765)];
         for (n, expected) in cases {
@@ -81,7 +80,7 @@ fn verify_modules(engine: EngineKind) {
     // memcpy: fill, copy, verify
     {
         let module = load_module("memcpy");
-        let (mut store, instance_id) = instantiate(&module, engine);
+        let (mut store, instance_id) = instantiate(&module);
 
         // Fill source with pattern
         let result = execute(
@@ -117,7 +116,7 @@ fn verify_modules(engine: EngineKind) {
     // primes: verify known counts
     {
         let module = load_module("primes");
-        let (mut store, instance_id) = instantiate(&module, engine);
+        let (mut store, instance_id) = instantiate(&module);
 
         let cases = [(10, 4), (100, 25), (1000, 168), (10000, 1229)];
         for (limit, expected) in cases {
@@ -132,15 +131,15 @@ fn verify_modules(engine: EngineKind) {
         }
     }
 
-    println!("{engine:?}: all module correctness checks passed.");
+    println!("all module correctness checks passed.");
 }
 
-fn bench_noop_loop(c: &mut Criterion, engine: EngineKind) {
+fn bench_noop_loop(c: &mut Criterion) {
     let module = load_module("noop_loop");
-    let mut group = c.benchmark_group(format!("dispatch/{engine:?}"));
+    let mut group = c.benchmark_group("dispatch");
     for iterations in [1_000, 10_000, 100_000, 1_000_000] {
         group.bench_with_input(BenchmarkId::new("noop_loop", iterations), &iterations, |b, &n| {
-            let (mut store, instance_id) = instantiate(&module, engine);
+            let (mut store, instance_id) = instantiate(&module);
             b.iter(|| {
                 let result = execute(&mut store, instance_id, "run", vec![Value::I32(n)]).unwrap();
                 black_box(result)
@@ -150,12 +149,12 @@ fn bench_noop_loop(c: &mut Criterion, engine: EngineKind) {
     group.finish();
 }
 
-fn bench_fib_iterative(c: &mut Criterion, engine: EngineKind) {
+fn bench_fib_iterative(c: &mut Criterion) {
     let module = load_module("fib_iterative");
-    let mut group = c.benchmark_group(format!("compute/{engine:?}"));
+    let mut group = c.benchmark_group("compute");
     for n in [10, 20, 30, 40, 46] {
         group.bench_with_input(BenchmarkId::new("fib_iterative", n), &n, |b, &n| {
-            let (mut store, instance_id) = instantiate(&module, engine);
+            let (mut store, instance_id) = instantiate(&module);
             b.iter(|| {
                 let result = execute(&mut store, instance_id, "fib", vec![Value::I32(n)]).unwrap();
                 black_box(result)
@@ -165,12 +164,12 @@ fn bench_fib_iterative(c: &mut Criterion, engine: EngineKind) {
     group.finish();
 }
 
-fn bench_fib_recursive(c: &mut Criterion, engine: EngineKind) {
+fn bench_fib_recursive(c: &mut Criterion) {
     let module = load_module("fib_recursive");
-    let mut group = c.benchmark_group(format!("call_overhead/{engine:?}"));
+    let mut group = c.benchmark_group("call_overhead");
     for n in [10, 15, 20, 25] {
         group.bench_with_input(BenchmarkId::new("fib_recursive", n), &n, |b, &n| {
-            let (mut store, instance_id) = instantiate(&module, engine);
+            let (mut store, instance_id) = instantiate(&module);
             b.iter(|| {
                 let result = execute(&mut store, instance_id, "fib", vec![Value::I32(n)]).unwrap();
                 black_box(result)
@@ -180,12 +179,12 @@ fn bench_fib_recursive(c: &mut Criterion, engine: EngineKind) {
     group.finish();
 }
 
-fn bench_memcpy(c: &mut Criterion, engine: EngineKind) {
+fn bench_memcpy(c: &mut Criterion) {
     let module = load_module("memcpy");
-    let mut group = c.benchmark_group(format!("memory/{engine:?}"));
+    let mut group = c.benchmark_group("memory");
     for size in [100, 1000, 4000] {
         group.bench_with_input(BenchmarkId::new("memcpy", size), &size, |b, &size| {
-            let (mut store, instance_id) = instantiate(&module, engine);
+            let (mut store, instance_id) = instantiate(&module);
             execute(
                 &mut store,
                 instance_id,
@@ -208,13 +207,13 @@ fn bench_memcpy(c: &mut Criterion, engine: EngineKind) {
     group.finish();
 }
 
-fn bench_primes(c: &mut Criterion, engine: EngineKind) {
+fn bench_primes(c: &mut Criterion) {
     let module = load_module("primes");
-    let mut group = c.benchmark_group(format!("mixed/{engine:?}"));
+    let mut group = c.benchmark_group("mixed");
     for limit in [1000, 10000, 50000] {
         group.bench_with_input(BenchmarkId::new("primes", limit), &limit, |b, &limit| {
             // count_primes clears its sieve on every invocation.
-            let (mut store, instance_id) = instantiate(&module, engine);
+            let (mut store, instance_id) = instantiate(&module);
             b.iter(|| {
                 let result = execute(&mut store, instance_id, "count_primes", vec![Value::I32(limit)]).unwrap();
                 black_box(result)
@@ -224,25 +223,23 @@ fn bench_primes(c: &mut Criterion, engine: EngineKind) {
     group.finish();
 }
 
-fn bench_instantiation(c: &mut Criterion, engine: EngineKind) {
-    let mut group = c.benchmark_group(format!("instantiation/{engine:?}"));
+fn bench_instantiation(c: &mut Criterion) {
+    let mut group = c.benchmark_group("instantiation");
     for name in ["noop_loop", "fib_iterative", "fib_recursive", "memcpy", "primes"] {
         let module = load_module(name);
-        group.bench_function(name, |b| b.iter(|| black_box(instantiate(&module, engine))));
+        group.bench_function(name, |b| b.iter(|| black_box(instantiate(&module))));
     }
     group.finish();
 }
 
 fn verify_and_bench(c: &mut Criterion) {
-    for engine in [EngineKind::Structured, EngineKind::Flat] {
-        verify_modules(engine);
-        bench_noop_loop(c, engine);
-        bench_fib_iterative(c, engine);
-        bench_fib_recursive(c, engine);
-        bench_memcpy(c, engine);
-        bench_primes(c, engine);
-        bench_instantiation(c, engine);
-    }
+    verify_modules();
+    bench_noop_loop(c);
+    bench_fib_iterative(c);
+    bench_fib_recursive(c);
+    bench_memcpy(c);
+    bench_primes(c);
+    bench_instantiation(c);
 }
 
 criterion_group!(benches, verify_and_bench);

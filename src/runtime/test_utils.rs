@@ -1,44 +1,44 @@
-//! Test utilities for runtime testing
+//! A builder for tests of short instruction sequences.
 //!
-//! This module provides test helpers that can be used by any runtime test
-//! without creating circular dependencies.
+//! The instructions become the body of a one-function module, which is
+//! validated, instantiated in a [`Store`](crate::Store) and called, as an
+//! embedder's module would be.
 
 #[cfg(test)]
 pub mod test {
     use crate::parser::instruction::{ByteRange, Instruction, InstructionKind};
-    use crate::parser::module::{Global, GlobalSection, GlobalType, Module, ValueType};
+    use crate::parser::module::{
+        Export, ExportIndex, Function, FunctionBody, FunctionType, Limits, Locals, Memory, Module, SectionPosition,
+        ValueType,
+    };
     use crate::parser::structure_builder::StructureBuilder;
-    use crate::runtime::Value;
-    use crate::runtime::instance::Instance;
-    use std::sync::Arc;
+    use crate::runtime::{RuntimeError, Value};
+    use crate::{Store, ValidatedModule};
 
-    /// Test builder for creating executor tests fluently
+    /// A function under test: its body and results, and the memory of the
+    /// module around it.
     pub struct ExecutorTest {
         instructions: Vec<Instruction>,
-        args: Vec<Value>,
         return_types: Vec<ValueType>,
-        with_memory: bool,
-        globals: Vec<(ValueType, Value, bool)>, // (type, initial_value, mutable)
+        memory: Option<Limits>,
     }
 
     impl ExecutorTest {
         pub fn new() -> Self {
             ExecutorTest {
                 instructions: Vec::new(),
-                args: Vec::new(),
                 return_types: Vec::new(),
-                with_memory: false,
-                globals: Vec::new(),
+                memory: None,
             }
         }
 
-        pub fn with_memory(mut self) -> Self {
-            self.with_memory = true;
-            self
+        /// Give the module a memory of one page, with no maximum.
+        pub fn with_memory(self) -> Self {
+            self.with_memory_limits(1, None)
         }
 
-        pub fn global(mut self, value_type: ValueType, initial_value: Value, mutable: bool) -> Self {
-            self.globals.push((value_type, initial_value, mutable));
+        pub fn with_memory_limits(mut self, min: u32, max: Option<u32>) -> Self {
+            self.memory = Some(Limits { min, max });
             self
         }
 
@@ -47,129 +47,67 @@ pub mod test {
             self
         }
 
-        pub fn args(mut self, args: Vec<Value>) -> Self {
-            self.args = args;
-            self
-        }
-
         pub fn returns(mut self, types: Vec<ValueType>) -> Self {
             self.return_types = types;
             self
         }
 
-        /// Build a module and executor+resources for testing
-        fn build_executor(&mut self) -> (Module, crate::parser::structured::StructuredFunction) {
-            self.instructions.push(make_instruction(InstructionKind::End));
-            let mut module = Module::new("test");
-
-            if self.with_memory {
-                use crate::parser::module::{Limits, Memory, MemorySection, SectionPosition};
-                let mem = Memory {
-                    limits: Limits { min: 1, max: None },
-                };
-                module.memory = MemorySection {
-                    memory: vec![mem],
-                    position: SectionPosition { start: 0, end: 0 },
-                };
-            }
-
-            if !self.globals.is_empty() {
-                use crate::parser::module::SectionPosition;
-                let mut globals = Vec::new();
-                for (value_type, _initial_value, mutable) in &self.globals {
-                    globals.push(Global {
-                        global_type: GlobalType {
-                            value_type: *value_type,
-                            mutable: *mutable,
-                        },
-                        init: vec![],
-                    });
-                }
-                module.globals = GlobalSection {
-                    globals,
-                    position: SectionPosition { start: 0, end: 0 },
-                };
-            }
-
-            let structured_func = StructureBuilder::build_function(&self.instructions, 0, self.return_types.clone())
+        fn module(&self) -> Module {
+            let mut body = self.instructions.clone();
+            body.push(make_instruction(InstructionKind::End));
+            let body = StructureBuilder::build_function(&body, 0, self.return_types.clone())
                 .expect("Structure building should succeed");
 
-            (module, structured_func)
+            let mut module = Module::new("test");
+            module.types.types.push(FunctionType {
+                parameters: vec![],
+                return_types: self.return_types.clone(),
+            });
+            module.functions.functions.push(Function { ftype_index: 0 });
+            module.code.code.push(FunctionBody {
+                locals: Locals::empty(),
+                body,
+                position: SectionPosition::new(0, 0),
+            });
+            module.memory.memory.extend(self.memory.map(|limits| Memory { limits }));
+            module.exports.exports.push(Export {
+                name: "test".to_string(),
+                index: ExportIndex::Function(0),
+            });
+            module
         }
 
-        pub fn expect_stack(mut self, expected: Vec<Value>) {
-            let (module, structured_func) = self.build_executor();
-
-            let (mut executor, mut resources, mut segments) =
-                Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-
-            if !self.globals.is_empty() {
-                for (i, (_value_type, initial_value, _mutable)) in self.globals.iter().enumerate() {
-                    executor
-                        .set_global_for_test(i as u32, *initial_value, &mut resources)
-                        .expect("Setting global should succeed");
-                }
-            }
-            let outcome = executor
-                .execute_function(
-                    &structured_func,
-                    self.args,
-                    &self.return_types,
-                    &mut resources,
-                    &mut segments,
-                )
-                .expect("Execution should succeed");
-            match outcome {
-                crate::runtime::ExecutionOutcome::Complete(results) => {
-                    assert_eq!(results, expected);
-                }
-                crate::runtime::ExecutionOutcome::NeedsExternalCall(_) => {
-                    panic!("Test unexpectedly needs external call");
-                }
-            }
+        fn run(self) -> Result<Vec<Value>, RuntimeError> {
+            let module = ValidatedModule::new(self.module()).expect("the function should be valid");
+            let mut store = Store::new();
+            let id = (store.create_instance(&module, None)).expect("instantiation should succeed");
+            store.invoke_export(id, "test", vec![], None)
         }
 
-        pub fn expect_error(mut self, error_contains: &str) {
-            let (module, structured_func) = self.build_executor();
+        /// The call returns `expected`, the values left on the stack.
+        pub fn expect_stack(self, expected: Vec<Value>) {
+            assert_eq!(self.run().expect("Execution should succeed"), expected);
+        }
 
-            let (mut executor, mut resources, mut segments) =
-                Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
+        /// The call fails with an error containing `message`.
+        pub fn expect_error(self, message: &str) {
+            assert_contains(&self.run().unwrap_err().to_string(), message);
+        }
 
-            if !self.globals.is_empty() {
-                for (i, (_value_type, initial_value, _mutable)) in self.globals.iter().enumerate() {
-                    executor
-                        .set_global_for_test(i as u32, *initial_value, &mut resources)
-                        .expect("Setting global should succeed");
-                }
-            }
-
-            let result = executor.execute_function(
-                &structured_func,
-                self.args,
-                &self.return_types,
-                &mut resources,
-                &mut segments,
-            );
-
-            match result {
-                Err(e) => {
-                    let error_string = e.to_string();
-                    assert!(
-                        error_string.contains(error_contains),
-                        "Expected error containing '{}', got: '{}'",
-                        error_contains,
-                        error_string
-                    );
-                }
-                Ok(_) => panic!(
-                    "Expected error containing '{}', but execution succeeded",
-                    error_contains
-                ),
-            }
+        /// Validation rejects the function with an error containing `message`.
+        pub fn expect_invalid(self, message: &str) {
+            assert_contains(&ValidatedModule::new(self.module()).unwrap_err().to_string(), message);
         }
     }
 
-    pub fn make_instruction(kind: InstructionKind) -> Instruction {
+    fn assert_contains(error: &str, message: &str) {
+        assert!(
+            error.contains(message),
+            "expected an error containing '{message}', got: '{error}'"
+        );
+    }
+
+    fn make_instruction(kind: InstructionKind) -> Instruction {
         Instruction {
             kind,
             position: ByteRange { offset: 0, length: 1 },

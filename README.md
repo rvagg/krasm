@@ -78,7 +78,7 @@ rustup target add wasm32-wasip1
 ```
 
 It includes default and profiling feature tests, profiling script tests, and
-native/both-engine WASI checks for the SIMD CommP example.
+native and WASI checks for the SIMD CommP example.
 
 ```bash
 ./check.sh              # Format, lint, test (must pass before committing)
@@ -86,9 +86,8 @@ cargo test              # Run all tests
 cargo bench             # Run benchmarks
 ```
 
-WAST and WASI integration tests explicitly exercise both engines. Execution
-benchmarks compare both through the Store API, with instantiation timed
-separately.
+Tests and benchmarks run the flat engine. Execution benchmarks go through the
+Store API, with instantiation timed separately.
 
 ## Profiling
 

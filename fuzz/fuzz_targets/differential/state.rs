@@ -108,42 +108,30 @@ impl State<'_, Value> {
         })
     }
 
-    /// Panic unless `engine` holds the same as the flat engine, whose state
-    /// this is, going by `same` for values. `what` names the export.
-    pub fn assert_same<V: Debug>(
-        &self,
-        engine: &str,
-        other: &State<V>,
-        same: fn(&Value, &V) -> bool,
-        what: fmt::Arguments,
-    ) {
-        match (self, other) {
-            (State::Table(flat), State::Table(other)) => assert_same_elements(engine, flat, other, same, what),
+    /// Panic unless Wasmi holds the same as krasm, whose state this is, going by
+    /// `same` for values. `what` names the export.
+    pub fn assert_same<V: Debug>(&self, wasmi: &State<V>, same: fn(&Value, &V) -> bool, what: fmt::Arguments) {
+        match (self, wasmi) {
+            (State::Table(krasm), State::Table(wasmi)) => assert_same_elements(krasm, wasmi, same, what),
             // Comparing whole slices is much the quicker way to find them equal.
-            (State::Memory(flat), State::Memory(other)) if flat != other => {
-                assert_same_elements(engine, flat, other, u8::eq, what);
+            (State::Memory(krasm), State::Memory(wasmi)) if krasm != wasmi => {
+                assert_same_elements(krasm, wasmi, u8::eq, what);
             }
             (State::Memory(_), State::Memory(_)) => {}
-            (State::Global(flat), State::Global(other)) => assert!(
-                same(flat, other),
-                "engines disagree on {what}: flat {flat:?}, {engine} {other:?}"
+            (State::Global(krasm), State::Global(wasmi)) => assert!(
+                same(krasm, wasmi),
+                "engines disagree on {what}: krasm {krasm:?}, Wasmi {wasmi:?}"
             ),
             _ => unreachable!("an export is one kind of thing"),
         }
     }
 }
 
-fn assert_same_elements<F: Debug, O: Debug>(
-    engine: &str,
-    flat: &[F],
-    other: &[O],
-    same: fn(&F, &O) -> bool,
-    what: fmt::Arguments,
-) {
-    let (f, o) = (flat.len(), other.len());
-    assert!(f == o, "engines disagree on the size of {what}: flat {f}, {engine} {o}");
-    if let Some(at) = flat.iter().zip(other).position(|(f, o)| !same(f, o)) {
-        let (f, o) = (&flat[at], &other[at]);
-        panic!("engines disagree on {what}, at {at}: flat {f:?}, {engine} {o:?}");
+fn assert_same_elements<K: Debug, W: Debug>(krasm: &[K], wasmi: &[W], same: fn(&K, &W) -> bool, what: fmt::Arguments) {
+    let (k, w) = (krasm.len(), wasmi.len());
+    assert!(k == w, "engines disagree on the size of {what}: krasm {k}, Wasmi {w}");
+    if let Some(at) = krasm.iter().zip(wasmi).position(|(k, w)| !same(k, w)) {
+        let (k, w) = (&krasm[at], &wasmi[at]);
+        panic!("engines disagree on {what}, at {at}: krasm {k:?}, Wasmi {w:?}");
     }
 }

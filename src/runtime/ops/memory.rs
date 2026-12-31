@@ -396,619 +396,209 @@ pub fn memory_fill(memory: &mut Memory, dest_addr: i32, value: i32, length: i32)
 #[cfg(test)]
 #[allow(clippy::approx_constant)] // 3.14 etc. are arbitrary test floats, not stand-ins for consts
 mod tests {
-    use crate::parser::instruction::{Instruction, InstructionKind, MemArg};
-    use crate::parser::module::{Limits, Memory as MemoryDef, Module, ValueType};
-    use crate::parser::structure_builder::StructureBuilder;
-    use crate::runtime::instance::Instance;
+    use crate::parser::instruction::{InstructionKind, MemArg};
+    use crate::parser::module::ValueType;
+    use crate::runtime::Value;
     use crate::runtime::memory::PAGE_SIZE;
-    use crate::runtime::test_utils::test::{ExecutorTest, make_instruction};
-    use crate::runtime::{ExecutionOutcome, RuntimeError, Value};
+    use crate::runtime::test_utils::test::ExecutorTest;
     // Allow shorthand names for instruction kinds in tests
     use InstructionKind::*;
-    use std::sync::Arc;
-
-    /// Helper to unwrap ExecutionOutcome::Complete for tests
-    fn unwrap_complete(outcome: ExecutionOutcome) -> Vec<Value> {
-        match outcome {
-            ExecutionOutcome::Complete(results) => results,
-            ExecutionOutcome::NeedsExternalCall(_) => {
-                panic!("Memory test unexpectedly needs external call");
-            }
-        }
-    }
-
-    // Helper function for tests that need manual module setup
-    fn execute_memory_test(
-        module: Module,
-        instructions: Vec<Instruction>,
-        args: Vec<Value>,
-        return_types: &[ValueType],
-    ) -> Result<Vec<Value>, RuntimeError> {
-        let structured_func = StructureBuilder::build_function(&instructions, 0, return_types.to_vec())
-            .expect("Structure building should succeed");
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let outcome = executor.execute_function(&structured_func, args, return_types, &mut resources, &mut segments)?;
-        match outcome {
-            crate::runtime::ExecutionOutcome::Complete(results) => Ok(results),
-            crate::runtime::ExecutionOutcome::NeedsExternalCall(_) => {
-                panic!("Memory test unexpectedly needs external call");
-            }
-        }
-    }
 
     #[test]
-    fn multiple_memories_error() {
-        // WebAssembly 1.0 only supports one memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let result = Instance::new_test_executor(Arc::new(module));
-        assert!(result.is_err());
-        let error_msg = result.err().unwrap().to_string();
-        assert!(error_msg.contains("multiple memories not supported"));
-    }
-
-    #[test]
-    fn memory_size_no_memory() {
-        // memory.size with no memory should error
+    fn memory_instructions_need_a_memory() {
+        let memarg = MemArg { offset: 0, align: 2 };
         ExecutorTest::new()
-            .inst(InstructionKind::MemorySize)
-            .expect_error("no memory instance available");
-    }
-
-    #[test]
-    fn memory_grow_no_memory() {
-        // memory.grow with no memory should error
+            .inst(MemorySize)
+            .returns(vec![ValueType::I32])
+            .expect_invalid("unknown memory");
         ExecutorTest::new()
-            .inst(InstructionKind::I32Const { value: 1 })
-            .inst(InstructionKind::MemoryGrow)
-            .expect_error("no memory instance available");
+            .inst(I32Const { value: 1 })
+            .inst(MemoryGrow)
+            .returns(vec![ValueType::I32])
+            .expect_invalid("unknown memory");
+        ExecutorTest::new()
+            .inst(I32Const { value: 0 })
+            .inst(I32Load { memarg })
+            .returns(vec![ValueType::I32])
+            .expect_invalid("unknown memory");
+        ExecutorTest::new()
+            .inst(I32Const { value: 0 })
+            .inst(I32Const { value: 42 })
+            .inst(I32Store { memarg })
+            .expect_invalid("unknown memory");
     }
 
     #[test]
     fn memory_size_initial() {
-        // Create module with 1 page of memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let result = execute_memory_test(
-            module,
-            vec![
-                make_instruction(InstructionKind::MemorySize),
-                make_instruction(InstructionKind::End),
-            ],
-            vec![],
-            &[ValueType::I32],
-        )
-        .unwrap();
-
-        assert_eq!(result, vec![Value::I32(1)]);
+        ExecutorTest::new()
+            .with_memory()
+            .inst(MemorySize)
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(1)]);
     }
 
     #[test]
     fn memory_grow_success() {
-        // Create module with 1 page of memory, max 10
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: Some(10) },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 2 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::MemorySize),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32, ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(
-                    &func,
-                    vec![],
-                    &[ValueType::I32, ValueType::I32],
-                    &mut resources,
-                    &mut segments,
-                )
-                .unwrap(),
-        );
-
-        // Should return old size (1) and new size (3)
-        assert_eq!(result, vec![Value::I32(1), Value::I32(3)]);
+        ExecutorTest::new()
+            .with_memory_limits(1, Some(10))
+            .inst(I32Const { value: 2 })
+            .inst(MemoryGrow) // the old size
+            .inst(MemorySize)
+            .returns(vec![ValueType::I32; 2])
+            .expect_stack(vec![Value::I32(1), Value::I32(3)]);
     }
 
     #[test]
     fn memory_grow_failure_max() {
-        // Create module with 1 page of memory, max 2
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: Some(2) },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 5 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        // Should return -1 (failure)
-        assert_eq!(result, vec![Value::I32(-1)]);
+        ExecutorTest::new()
+            .with_memory_limits(1, Some(2))
+            .inst(I32Const { value: 5 })
+            .inst(MemoryGrow)
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(-1)]);
     }
 
     #[test]
     fn memory_grow_negative() {
-        // Create module with 1 page of memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: -1 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        // Should return -1 (failure)
-        assert_eq!(result, vec![Value::I32(-1)]);
+        ExecutorTest::new()
+            .with_memory()
+            .inst(I32Const { value: -1 })
+            .inst(MemoryGrow)
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(-1)]);
     }
 
     #[test]
     fn memory_grow_zero() {
-        // Create module with 2 pages of memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 2, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 0 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        // Should return current size (2)
-        assert_eq!(result, vec![Value::I32(2)]);
+        ExecutorTest::new()
+            .with_memory_limits(2, None)
+            .inst(I32Const { value: 0 })
+            .inst(MemoryGrow)
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(2)]);
     }
 
     #[test]
     fn memory_operations_sequence() {
-        // Test a sequence of memory operations
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: Some(5) },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::MemorySize),
-            make_instruction(InstructionKind::I32Const { value: 1 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::I32Const { value: 2 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::MemorySize),
-            make_instruction(InstructionKind::I32Const { value: 2 }),
-            make_instruction(InstructionKind::MemoryGrow),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(
-            &instructions,
-            0,
-            vec![
-                ValueType::I32,
-                ValueType::I32,
-                ValueType::I32,
-                ValueType::I32,
-                ValueType::I32,
-            ],
-        )
-        .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(
-                    &func,
-                    vec![],
-                    &[
-                        ValueType::I32,
-                        ValueType::I32,
-                        ValueType::I32,
-                        ValueType::I32,
-                        ValueType::I32,
-                    ],
-                    &mut resources,
-                    &mut segments,
-                )
-                .unwrap(),
-        );
-
-        // Results: initial size (1), grow result (1), grow result (2),
-        // final size (4), failed grow (-1)
-        assert_eq!(
-            result,
-            vec![
+        ExecutorTest::new()
+            .with_memory_limits(1, Some(5))
+            .inst(MemorySize)
+            .inst(I32Const { value: 1 })
+            .inst(MemoryGrow)
+            .inst(I32Const { value: 2 })
+            .inst(MemoryGrow)
+            .inst(MemorySize)
+            .inst(I32Const { value: 2 })
+            .inst(MemoryGrow)
+            .returns(vec![ValueType::I32; 5])
+            .expect_stack(vec![
                 Value::I32(1),  // Initial size
                 Value::I32(1),  // Old size after first grow
                 Value::I32(2),  // Old size after second grow
                 Value::I32(4),  // Final size
                 Value::I32(-1), // Failed grow
-            ]
-        );
+            ]);
     }
 
     #[test]
     fn i32_load_basic() {
-        // Create module with 1 page of memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 100 }), // address,
-            make_instruction(InstructionKind::I32Const { value: 42 }),  // value,
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 100 }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        assert_eq!(result, vec![Value::I32(42)]);
+        let memarg = MemArg { offset: 0, align: 2 };
+        ExecutorTest::new()
+            .with_memory()
+            .inst(I32Const { value: 100 }) // address
+            .inst(I32Const { value: 42 }) // value
+            .inst(I32Store { memarg })
+            .inst(I32Const { value: 100 })
+            .inst(I32Load { memarg })
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(42)]);
     }
 
     #[test]
     fn i32_load_with_offset() {
-        // Create module with 1 page of memory
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 100 }),
-            make_instruction(InstructionKind::I32Const { value: 0x12345678 }),
-            make_instruction(InstructionKind::I32Store {
+        ExecutorTest::new()
+            .with_memory()
+            .inst(I32Const { value: 100 })
+            .inst(I32Const { value: 0x12345678 })
+            .inst(I32Store {
                 memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 90 }),
-            make_instruction(InstructionKind::I32Load {
+            })
+            .inst(I32Const { value: 90 })
+            .inst(I32Load {
                 memarg: MemArg { offset: 10, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        assert_eq!(result, vec![Value::I32(0x12345678)]);
+            })
+            .returns(vec![ValueType::I32])
+            .expect_stack(vec![Value::I32(0x12345678)]);
     }
 
     #[test]
     fn i32_store_multiple() {
-        // Test storing multiple values
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 0 }),
-            make_instruction(InstructionKind::I32Const { value: 100 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 4 }),
-            make_instruction(InstructionKind::I32Const { value: 200 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 8 }),
-            make_instruction(InstructionKind::I32Const { value: 300 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 0 }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 4 }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 8 }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func =
-            StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32, ValueType::I32, ValueType::I32])
-                .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(
-                    &func,
-                    vec![],
-                    &[ValueType::I32, ValueType::I32, ValueType::I32],
-                    &mut resources,
-                    &mut segments,
-                )
-                .unwrap(),
-        );
-
-        assert_eq!(result, vec![Value::I32(100), Value::I32(200), Value::I32(300)]);
+        let memarg = MemArg { offset: 0, align: 2 };
+        ExecutorTest::new()
+            .with_memory()
+            .inst(I32Const { value: 0 })
+            .inst(I32Const { value: 100 })
+            .inst(I32Store { memarg })
+            .inst(I32Const { value: 4 })
+            .inst(I32Const { value: 200 })
+            .inst(I32Store { memarg })
+            .inst(I32Const { value: 8 })
+            .inst(I32Const { value: 300 })
+            .inst(I32Store { memarg })
+            .inst(I32Const { value: 0 })
+            .inst(I32Load { memarg })
+            .inst(I32Const { value: 4 })
+            .inst(I32Load { memarg })
+            .inst(I32Const { value: 8 })
+            .inst(I32Load { memarg })
+            .returns(vec![ValueType::I32; 3])
+            .expect_stack(vec![Value::I32(100), Value::I32(200), Value::I32(300)]);
     }
+
+    /// The last address an i32 fits at, in a memory of one page.
+    const LAST_I32: i32 = PAGE_SIZE as i32 - 4;
 
     #[test]
     fn i32_load_bounds_check() {
-        // Test bounds checking
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-
-        // Try to load from last valid address (PAGE_SIZE - 4)
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const {
-                value: (PAGE_SIZE - 4) as i32,
-            }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-        assert_eq!(result, vec![Value::I32(0)]); // Memory is zero-initialised
-
-        // Try to load from out of bounds address
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const {
-                value: (PAGE_SIZE - 3) as i32,
-            }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func =
-            StructureBuilder::build_function(&instructions, 0, Vec::new()).expect("Structure building should succeed");
-        let result = executor.execute_function(&func, vec![], &[], &mut resources, &mut segments);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+        let load = |address| {
+            ExecutorTest::new()
+                .with_memory()
+                .inst(I32Const { value: address })
+                .inst(I32Load {
+                    memarg: MemArg { offset: 0, align: 2 },
+                })
+                .returns(vec![ValueType::I32])
+        };
+        load(LAST_I32).expect_stack(vec![Value::I32(0)]);
+        load(LAST_I32 + 1).expect_error("out of bounds");
     }
 
     #[test]
     fn i32_store_bounds_check() {
-        // Test bounds checking for store
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-
-        // Try to store at last valid address
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const {
-                value: (PAGE_SIZE - 4) as i32,
-            }),
-            make_instruction(InstructionKind::I32Const { value: 42 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::I32Const { value: 1 }), // Return success indicator,
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = unwrap_complete(
-            executor
-                .execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-        assert_eq!(result, vec![Value::I32(1)]);
-
-        // Try to store at out of bounds address
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const {
-                value: (PAGE_SIZE - 3) as i32,
-            }),
-            make_instruction(InstructionKind::I32Const { value: 42 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func =
-            StructureBuilder::build_function(&instructions, 0, Vec::new()).expect("Structure building should succeed");
-        let result = executor.execute_function(&func, vec![], &[], &mut resources, &mut segments);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("out of bounds"));
+        let store = |address| {
+            ExecutorTest::new()
+                .with_memory()
+                .inst(I32Const { value: address })
+                .inst(I32Const { value: 42 })
+                .inst(I32Store {
+                    memarg: MemArg { offset: 0, align: 2 },
+                })
+        };
+        store(LAST_I32).expect_stack(vec![]);
+        store(LAST_I32 + 1).expect_error("out of bounds");
     }
 
     #[test]
     fn i32_load_offset_overflow() {
-        // Test address calculation overflow
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-        let instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: i32::MAX }),
-            make_instruction(InstructionKind::I32Load {
+        // The address and offset add up in 33 bits (spec 4.4.7), past i32::MAX.
+        ExecutorTest::new()
+            .with_memory()
+            .inst(I32Const { value: i32::MAX })
+            .inst(I32Load {
                 memarg: MemArg { offset: 10, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let func = StructureBuilder::build_function(&instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-        let result = executor.execute_function(&func, vec![], &[ValueType::I32], &mut resources, &mut segments);
-        assert!(result.is_err());
-        let error_msg = result.unwrap_err().to_string();
-        assert!(
-            error_msg.contains("overflow") || error_msg.contains("bounds"),
-            "Expected overflow or bounds error, got: {}",
-            error_msg
-        );
-    }
-
-    #[test]
-    fn i32_load_no_memory() {
-        // Test load with no memory
-        let module = Module::new("test");
-        let result = execute_memory_test(
-            module,
-            vec![
-                make_instruction(InstructionKind::I32Const { value: 0 }),
-                make_instruction(InstructionKind::I32Load {
-                    memarg: MemArg { offset: 0, align: 2 },
-                }),
-                make_instruction(InstructionKind::End),
-            ],
-            vec![],
-            &[ValueType::I32],
-        );
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no memory instance available"));
-    }
-
-    #[test]
-    fn i32_store_no_memory() {
-        // Test store with no memory
-        let module = Module::new("test");
-        let result = execute_memory_test(
-            module,
-            vec![
-                make_instruction(InstructionKind::I32Const { value: 0 }),
-                make_instruction(InstructionKind::I32Const { value: 42 }),
-                make_instruction(InstructionKind::I32Store {
-                    memarg: MemArg { offset: 0, align: 2 },
-                }),
-                make_instruction(InstructionKind::End),
-            ],
-            vec![],
-            &[],
-        );
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no memory instance available"));
-    }
-
-    #[test]
-    fn i32_memory_persistence() {
-        // Test that memory persists across multiple function calls with same executor
-        let mut module = Module::new("test");
-        module.memory.memory.push(MemoryDef {
-            limits: Limits { min: 1, max: None },
-        });
-
-        let (mut executor, mut resources, mut segments) =
-            Instance::new_test_executor(Arc::new(module)).expect("Executor creation should succeed");
-
-        // First call: store a value
-        let store_instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 100 }),
-            make_instruction(InstructionKind::I32Const { value: 42 }),
-            make_instruction(InstructionKind::I32Store {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let store_func = StructureBuilder::build_function(&store_instructions, 0, vec![])
-            .expect("Structure building should succeed");
-
-        executor
-            .execute_function(&store_func, vec![], &[], &mut resources, &mut segments)
-            .unwrap();
-
-        // Second call: load the value back
-        let load_instructions = vec![
-            make_instruction(InstructionKind::I32Const { value: 100 }),
-            make_instruction(InstructionKind::I32Load {
-                memarg: MemArg { offset: 0, align: 2 },
-            }),
-            make_instruction(InstructionKind::End),
-        ];
-        let load_func = StructureBuilder::build_function(&load_instructions, 0, vec![ValueType::I32])
-            .expect("Structure building should succeed");
-
-        let result = unwrap_complete(
-            executor
-                .execute_function(&load_func, vec![], &[ValueType::I32], &mut resources, &mut segments)
-                .unwrap(),
-        );
-
-        assert_eq!(result, vec![Value::I32(42)]);
+            })
+            .returns(vec![ValueType::I32])
+            .expect_error("out of bounds");
     }
 
     #[test]
@@ -1139,7 +729,7 @@ mod tests {
             .inst(I64Load {
                 memarg: MemArg { offset: 0, align: 3 },
             })
-            .expect_error("no memory instance");
+            .expect_invalid("unknown memory");
     }
 
     #[test]

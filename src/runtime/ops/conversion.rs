@@ -726,12 +726,14 @@ mod tests {
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: 2147483648.0 })
             .inst(InstructionKind::I32TruncF32S)
+            .returns(vec![ValueType::I32])
             .expect_error("overflow");
 
         // Test i32::MAX when converted to f32 (rounds to 2^31) - should trap
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: i32::MAX as f32 })
             .inst(InstructionKind::I32TruncF32S)
+            .returns(vec![ValueType::I32])
             .expect_error("overflow");
 
         // Test a safe value just below
@@ -752,6 +754,7 @@ mod tests {
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: -2147483904.0 }) // Next f32 below -2^31
             .inst(InstructionKind::I32TruncF32S)
+            .returns(vec![ValueType::I32])
             .expect_error("overflow");
     }
 
@@ -761,6 +764,7 @@ mod tests {
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: 4294967296.0 }) // 2^32
             .inst(InstructionKind::I32TruncF32U)
+            .returns(vec![ValueType::I32])
             .expect_error("overflow");
 
         // Test a safe value near the max
@@ -774,6 +778,7 @@ mod tests {
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: -1.0 })
             .inst(InstructionKind::I32TruncF32U)
+            .returns(vec![ValueType::I32])
             .expect_error("overflow");
 
         // Test zero
@@ -844,17 +849,20 @@ mod tests {
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: f32::NAN })
             .inst(InstructionKind::I32TruncF32S)
+            .returns(vec![ValueType::I32])
             .expect_error("invalid conversion to integer: NaN");
 
         ExecutorTest::new()
             .inst(InstructionKind::F64Const { value: f64::NAN })
             .inst(InstructionKind::I64TruncF64S)
+            .returns(vec![ValueType::I64])
             .expect_error("invalid conversion to integer: NaN");
 
         // Infinity handling - should trap
         ExecutorTest::new()
             .inst(InstructionKind::F32Const { value: f32::INFINITY })
             .inst(InstructionKind::I32TruncF32S)
+            .returns(vec![ValueType::I32])
             .expect_error("integer overflow");
 
         ExecutorTest::new()
@@ -862,6 +870,7 @@ mod tests {
                 value: f64::NEG_INFINITY,
             })
             .inst(InstructionKind::I64TruncF64S)
+            .returns(vec![ValueType::I64])
             .expect_error("integer overflow");
     }
 

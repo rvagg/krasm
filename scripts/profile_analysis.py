@@ -174,8 +174,8 @@ def load_captures(paths):
         expected = manifest.get("instruction_profile_sha256")
         if not expected or hashlib.sha256(capture.read_bytes()).hexdigest() != expected:
             raise ValueError(f"missing or mismatched instruction capture hash: {capture}")
-        if manifest.get("mode") != "collect" or manifest.get("engine") != "flat":
-            raise ValueError(f"not a flat instruction capture: {capture}")
+        if manifest.get("mode") != "collect":
+            raise ValueError(f"not an instruction capture: {capture}")
         raw = json.loads(capture.read_text())
         module_hash = manifest["fixture_sha256"].get(Path(raw["module"]).name)
         if not module_hash or raw.get("module_sha256") != module_hash:

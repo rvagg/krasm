@@ -1,6 +1,6 @@
 //! Flat executor unit tests. Mechanical per-op coverage lives in the
-//! wast suite (`cargo test --test wast_tests -- flat`); these tests
-//! cover the executor machinery itself.
+//! wast suite (`cargo test --test wast_tests`); these tests cover the
+//! executor machinery itself.
 
 use super::*;
 use crate::parser::module::ValueType;
@@ -1183,6 +1183,22 @@ fn call_preserves_caller_locals() {
     );
     let result = execute_flat(&funcs, 1, &[], None).expect("execution failed");
     assert_eq!(result, vec![Value::I32(42)]);
+}
+
+#[test]
+fn return_from_nested_blocks_preserves_caller_locals() {
+    let result = compile_and_run(
+        "(module
+            (func (result i32) (local $mine i32)
+                (local.set $mine (i32.const 100))
+                (drop (call $helper))
+                (local.get $mine))
+            (func $helper (result i32)
+                (block (block (return (i32.const 42))))
+                (unreachable)))",
+        &[],
+    );
+    assert_eq!(result, vec![Value::I32(100)]);
 }
 
 #[test]
