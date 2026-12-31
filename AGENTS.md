@@ -270,7 +270,8 @@ beyond what the test shows.
    lowered in `compiler/lower.rs`, with a handler in the `handlers!` list in
    `flat_executor/mod.rs`.
 6. Tests: decode, encode round trip, a `.wast` regression covering the trap
-   cases, and the disassembly if `wasm-objdump` prints it differently.
+   cases, a row in the `generate_ops` fuzz target, and the disassembly if
+   `wasm-objdump` prints it differently.
 
 ## Testing
 
@@ -312,16 +313,18 @@ cargo install cargo-fuzz
 cargo +nightly fuzz run -a generate_module -- -max_total_time=60
 ```
 
-Targets: `parse_module`, `execute_module`, `generate_module`, `lex_wat`,
-`parse_wat`. `-a` keeps debug assertions, including the flat executor's
-frame check. With `--features instruction-profile`, each completed flat call
-is also replayed under exactly the budget its profile counts, which must
-complete, and one fewer, which must exhaust. A crash found by fuzzing
+Targets: `parse_module`, `execute_module`, `generate_module`, `generate_ops`,
+`lex_wat`, `parse_wat`. `-a` keeps debug assertions, including the flat
+executor's frame check. With `--features instruction-profile`, each completed
+flat call is also replayed under exactly the budget its profile counts, which
+must complete, and one fewer, which must exhaust. A crash found by fuzzing
 becomes a regression file before it becomes a fix.
 
 `execute_module` mutates the bytes of real modules. `generate_module` has
 `wasm-smith` make a valid one from each input, so it also fails if krasm rejects
-one.
+one. `generate_ops` gives single instructions edge-case operands, which the other
+two rarely do. It has its own table of the instruction set, written from the
+spec.
 
 krasm's engines share the decoder, validator and `ops/`, so only Wasmi, which
 decodes the same bytes itself, can catch a mistake there. Wasmi and `wasm-smith`

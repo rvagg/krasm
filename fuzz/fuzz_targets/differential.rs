@@ -15,7 +15,7 @@
 //! budget it should need: exactly the ops the profile counts.
 
 mod nan;
-mod rewrite;
+pub mod rewrite;
 mod state;
 mod wasmi_engine;
 

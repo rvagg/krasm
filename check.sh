@@ -11,7 +11,7 @@ RUN_MIRI=false
 usage() {
     echo "Usage: $0 [-f [duration]] [-t target] [-m] [-h]"
     echo "  -f [duration]  Run fuzzing after checks (default: ${FUZZ_DURATION}s)"
-    echo "  -t target      Fuzz target: parse_module, execute_module, generate_module (default: $FUZZ_TARGET)"
+    echo "  -t target      Fuzz target: parse_module, execute_module, generate_module, generate_ops (default: $FUZZ_TARGET)"
     echo "  -m             Run the flat executor's unit tests under Miri, with Stacked"
     echo "                 and Tree Borrows, after checks (slow: about 20 minutes)"
     echo "  -h             Show this help message"
@@ -20,6 +20,7 @@ usage() {
     echo "  parse_module    - Fuzz the binary parser with random/malformed bytes"
     echo "  execute_module  - Fuzz parser + execution with typed arguments"
     echo "  generate_module - Structure-aware fuzzing with generated valid modules"
+    echo "  generate_ops    - Fuzz single instructions with edge-case operands"
     exit 0
 }
 
