@@ -43,7 +43,9 @@ pub struct ValidatedModule(Arc<Module>);
 
 impl ValidatedModule {
     /// Validate a module, typically one built or edited by hand.
-    pub fn new(module: Module) -> Result<Self, ValidationError> {
+    pub fn new(mut module: Module) -> Result<Self, ValidationError> {
+        // The lookups may have been cached before the module's last edit.
+        module.index_space_types = OnceLock::new();
         validate_module(&module)?;
         Ok(Self(Arc::new(module)))
     }
@@ -295,11 +297,9 @@ impl Validator for ConstantExpressionValidator<'_> {
                 }
             }
             RefFunc { func_idx } => {
-                // First check the return type
-                if self.return_type != FuncRef && self.return_type != ExternRef {
+                if self.return_type != FuncRef {
                     return Err(ValidationError::TypeMismatch);
                 }
-                // Then check if the function index is valid
                 if let Some(total) = self.total_functions
                     && *func_idx >= total
                 {

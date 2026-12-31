@@ -69,3 +69,18 @@ fn module_validation_requires_constant_expressions_to_end() {
         Err(ValidationError::UnexpectedEndOfFunction)
     ));
 }
+
+#[test]
+fn module_validation_sees_edits_made_after_a_lookup() {
+    use krasm::ValidationError;
+
+    let mut module = (krasm::wat::parse(r#"(module (func $f (export "f") (drop (ref.func $f))))"#).unwrap())
+        .into_inner()
+        .unwrap();
+    assert_eq!(module.index_space_types().function_type_indices.len(), 1);
+    module.exports.exports.clear();
+    assert!(matches!(
+        ValidatedModule::new(module),
+        Err(ValidationError::UndeclaredFunctionReference)
+    ));
+}
