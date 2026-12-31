@@ -301,10 +301,11 @@ impl Immediate {
 }
 
 /// An address, an index or a length. Most are small, so that they are in bounds
-/// and ranges often overlap.
+/// and ranges often overlap. The rest are at the end of a table, before or after
+/// it grows, at the end of the first page of memory, or far beyond both.
 fn index(u: &mut Unstructured) -> Result<u32> {
-    if u.ratio(1, 16)? {
-        return Ok(*u.choose(&[65_535, 65_536, u32::MAX])?);
+    if u.ratio(1, 8)? {
+        return Ok(*u.choose(&[10, 11, 12, 65_535, 65_536, u32::MAX])?);
     }
     u.int_in_range(0..=9)
 }
