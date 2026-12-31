@@ -10,6 +10,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 mkdir -p "$SCRIPT_DIR/corpus/parse_module"
 mkdir -p "$SCRIPT_DIR/corpus/execute_module"
 mkdir -p "$SCRIPT_DIR/corpus/generate_module"
+mkdir -p "$SCRIPT_DIR/corpus/generate_ops"
 
 echo "Seeding corpus from .wasm files..."
 wasm_count=0
@@ -94,17 +95,18 @@ for path in source.iterdir():
             target.write_bytes(data)
 PYTHON
 
-# generate_module reads its input as a list of choices, so random bytes make good
+# The generators read their input as a list of choices, so random bytes make good
 # seeds. libFuzzer starts from tiny inputs, which make tiny modules, without them.
-echo "Seeding generate_module with random choices..."
-python3 - "$SCRIPT_DIR/corpus/generate_module" <<'PYTHON'
+echo "Seeding generate_module and generate_ops with random choices..."
+python3 - "$SCRIPT_DIR/corpus/generate_module" "$SCRIPT_DIR/corpus/generate_ops" <<'PYTHON'
 import random
 import sys
 from pathlib import Path
 
 for seed in range(64):
-    path = Path(sys.argv[1]) / f"seed_{seed:02}"
-    path.write_bytes(random.Random(seed).randbytes(4096))
+    for corpus in sys.argv[1:]:
+        path = Path(corpus) / f"seed_{seed:02}"
+        path.write_bytes(random.Random(seed).randbytes(4096))
 PYTHON
 
 echo ""
@@ -112,3 +114,4 @@ echo "Done! Corpus sizes:"
 echo "  parse_module:    $(ls -1 "$SCRIPT_DIR/corpus/parse_module" 2>/dev/null | wc -l) files"
 echo "  execute_module:  $(ls -1 "$SCRIPT_DIR/corpus/execute_module" 2>/dev/null | wc -l) files"
 echo "  generate_module: $(ls -1 "$SCRIPT_DIR/corpus/generate_module" 2>/dev/null | wc -l) files"
+echo "  generate_ops:    $(ls -1 "$SCRIPT_DIR/corpus/generate_ops" 2>/dev/null | wc -l) files"
