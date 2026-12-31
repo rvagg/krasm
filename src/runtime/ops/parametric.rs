@@ -305,6 +305,7 @@ mod tests {
     fn select_empty_stack() {
         ExecutorTest::new()
             .inst(InstructionKind::Select)
+            .returns(vec![ValueType::I32])
             .expect_invalid("type mismatch");
     }
 
@@ -314,6 +315,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 1 })
             .inst(InstructionKind::I32Const { value: 1 })
             .inst(InstructionKind::Select) // Missing one value
+            .returns(vec![ValueType::I32])
             .expect_invalid("type mismatch");
     }
 
@@ -328,6 +330,7 @@ mod tests {
             .inst(InstructionKind::I32Const { value: 2 })
             .inst(InstructionKind::I64Const { value: 1 }) // Wrong type for condition
             .inst(InstructionKind::Select)
+            .returns(vec![ValueType::I32])
             .expect_invalid("type mismatch");
     }
 }

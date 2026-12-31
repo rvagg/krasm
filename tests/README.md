@@ -30,8 +30,6 @@ concurrently.
 ```bash
 cargo test --test wast_tests
 cargo test --test wasi_tests
-cargo test --test wast_tests -- structured
-cargo test --test wast_tests -- flat
 ```
 
 ### UTF-8 Tests Only

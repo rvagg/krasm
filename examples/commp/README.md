@@ -92,12 +92,13 @@ python3 scripts/profile.py sample --workload commp-simd --cpu 4
 ```
 
 The builder uses a fresh target directory and the example's committed lockfile.
-It checks reference vectors and the existing 500 KB profiling input in both
-engines before writing `commp-simd.wasm` and `fixture.json`. The metadata pins
-the upstream source hash, adapted sources, toolchain, flags, Wasm hash and
-expected root. Rebuild after changing the example; the profiler rejects stale
-sources or a mismatched binary.
+It checks reference vectors and the existing 500 KB profiling input before
+writing `commp-simd.wasm` and `fixture.json`. The metadata pins the upstream
+source hash, adapted sources, toolchain, flags, Wasm hash and expected root.
+Rebuild after changing the example; the profiler rejects stale sources or a
+mismatched binary.
 
-`./check.sh` runs native example tests and builds a fresh SIMD Wasm for
-both-engine vector checks. Its `--check` builder invocation does not overwrite
-the frozen profiling fixture and does not require the 500 KB benchmark file.
+`./check.sh` runs native example tests and builds a fresh SIMD Wasm to check
+against the reference vectors. Its `--check` builder invocation does not
+overwrite the frozen profiling fixture and does not require the 500 KB
+benchmark file.
