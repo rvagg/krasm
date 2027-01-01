@@ -4,8 +4,7 @@ use super::bytecode::CompiledFunction;
 use super::compiler::compile_module;
 use super::flat_executor::{ExecContext, FlatExecutor, FuncEntry, build_func_entries};
 use super::{
-    EngineKind, ExecutionOutcome, FuncAddr, GlobalAddr, MemoryAddr, RuntimeError, TableAddr, Value, executor::Executor,
-    ops, store::Resources,
+    ExecutionOutcome, FuncAddr, GlobalAddr, MemoryAddr, RuntimeError, TableAddr, Value, ops, store::Resources,
 };
 use crate::parser::instruction::{Instruction, InstructionKind, SimdOp};
 use crate::parser::module::{DataMode, ElementMode, ExportIndex, ExternalKind, Module, Positional, ValueType};
@@ -34,15 +33,20 @@ pub struct Instance {
     table_addresses: Vec<TableAddr>,
     /// Maps local global index to global GlobalAddr
     global_addresses: Vec<GlobalAddr>,
-    engine: Engine,
+    /// Compiled local functions, indexed by local function index.
+    funcs: Vec<CompiledFunction>,
+    /// FuncEntry per module-level function; built at link time when
+    /// function addresses become known.
+    entries: Vec<FuncEntry>,
+    executor: FlatExecutor,
     /// Per-instance segment state, produced at instantiation and mutated by
     /// bulk-memory instructions.
     segments: SegmentState,
 }
 
 /// Per-instance segment state, produced at instantiation and mutated by the
-/// bulk-memory instructions. Owned by the instance and borrowed by both
-/// executors.
+/// bulk-memory instructions. Owned by the instance and borrowed by its
+/// executor.
 #[derive(Default)]
 pub(crate) struct SegmentState {
     /// Runtime element segments for table.init; elem.drop empties them.
@@ -52,35 +56,18 @@ pub(crate) struct SegmentState {
     pub(crate) dropped_data: HashSet<u32>,
 }
 
-/// Only the selected interpreter's execution state is constructed.
-enum Engine {
-    Structured(Executor),
-    Flat(FlatEngine),
-}
-
-/// Flat-bytecode execution state for an instance.
-struct FlatEngine {
-    /// Compiled local functions, indexed by local function index.
-    funcs: Vec<CompiledFunction>,
-    /// FuncEntry per module-level function; built at link time when
-    /// function addresses become known.
-    entries: Vec<FuncEntry>,
-    executor: FlatExecutor,
-}
-
 impl Instance {
     /// Create a new unlinked instance with resource address maps
     ///
     /// Resources (memories, tables, globals) live in the Store. The instance
     /// holds address maps that translate module-local indices to global addresses.
     /// Function addresses are linked separately via link_functions().
-    /// `max_stack_words` limits the flat engine's stack.
+    /// `max_stack_words` limits the executor's stack.
     pub(super) fn new_unlinked(
         module: Arc<Module>,
         memory_addresses: Vec<MemoryAddr>,
         table_addresses: Vec<TableAddr>,
         global_addresses: Vec<GlobalAddr>,
-        engine: EngineKind,
         max_stack_words: usize,
     ) -> Result<Self, RuntimeError> {
         let mut exports = HashMap::new();
@@ -91,30 +78,11 @@ impl Instance {
             }
         }
 
-        let engine = match engine {
-            EngineKind::Structured => Engine::Structured(Executor::new_unlinked(
-                Arc::clone(&module),
-                memory_addresses.clone(),
-                table_addresses.clone(),
-                global_addresses.clone(),
-            )?),
-            EngineKind::Flat => {
-                let funcs = compile_module(&module)?;
-                let mut executor = FlatExecutor::new();
-                executor.set_max_stack_words(max_stack_words);
-                #[cfg(feature = "instruction-profile")]
-                let executor = {
-                    let mut executor = executor;
-                    executor.enable_instruction_profile(&funcs);
-                    executor
-                };
-                Engine::Flat(FlatEngine {
-                    funcs,
-                    entries: Vec::new(),
-                    executor,
-                })
-            }
-        };
+        let funcs = compile_module(&module)?;
+        let mut executor = FlatExecutor::new();
+        executor.set_max_stack_words(max_stack_words);
+        #[cfg(feature = "instruction-profile")]
+        executor.enable_instruction_profile(&funcs);
 
         Ok(Instance {
             module,
@@ -123,7 +91,9 @@ impl Instance {
             memory_addresses,
             table_addresses,
             global_addresses,
-            engine,
+            funcs,
+            entries: Vec::new(),
+            executor,
             segments: SegmentState::default(),
         })
     }
@@ -138,10 +108,7 @@ impl Instance {
         function_addresses: Vec<FuncAddr>,
         resources: &mut Resources,
     ) -> Result<(), RuntimeError> {
-        match &mut self.engine {
-            Engine::Structured(executor) => executor.link_function_addresses(function_addresses.clone()),
-            Engine::Flat(flat) => flat.entries = build_func_entries(&self.module, &function_addresses),
-        }
+        self.entries = build_func_entries(&self.module, &function_addresses);
         self.function_addresses = function_addresses;
 
         // Initialise in dependency order: globals first (element segments may
@@ -205,38 +172,18 @@ impl Instance {
 
         super::check_values(&args, &func_type.parameters, "argument")?;
 
-        match &mut self.engine {
-            Engine::Flat(flat) => {
-                let mut ctx = ExecContext {
-                    resources,
-                    global_addrs: &self.global_addresses,
-                    memory_addrs: &self.memory_addresses,
-                    table_addrs: &self.table_addresses,
-                    types: &self.module.types.types,
-                    functions: &flat.entries,
-                    num_imported: num_imported_functions,
-                    segments: &mut self.segments,
-                    data_segments: &self.module.data.data,
-                };
-                flat.executor.invoke(&flat.funcs, code_idx, &args, Some(&mut ctx))
-            }
-            Engine::Structured(executor) => {
-                let body = self
-                    .module
-                    .code
-                    .get(code_idx as u32)
-                    .ok_or(RuntimeError::FunctionIndexOutOfBounds(func_idx))?;
-
-                executor.execute_function_with_locals(
-                    &body.body,
-                    args,
-                    &func_type.return_types,
-                    Some(&body.locals),
-                    resources,
-                    &mut self.segments,
-                )
-            }
-        }
+        let mut ctx = ExecContext {
+            resources,
+            global_addrs: &self.global_addresses,
+            memory_addrs: &self.memory_addresses,
+            table_addrs: &self.table_addresses,
+            types: &self.module.types.types,
+            functions: &self.entries,
+            num_imported: num_imported_functions,
+            segments: &mut self.segments,
+            data_segments: &self.module.data.data,
+        };
+        self.executor.invoke(&self.funcs, code_idx, &args, Some(&mut ctx))
     }
 
     /// Resume execution after an external call completes
@@ -247,23 +194,18 @@ impl Instance {
         results: Vec<Value>,
         resources: &mut Resources,
     ) -> Result<ExecutionOutcome, RuntimeError> {
-        match &mut self.engine {
-            Engine::Flat(flat) => {
-                let mut ctx = ExecContext {
-                    resources,
-                    global_addrs: &self.global_addresses,
-                    memory_addrs: &self.memory_addresses,
-                    table_addrs: &self.table_addresses,
-                    types: &self.module.types.types,
-                    functions: &flat.entries,
-                    num_imported: self.module.imports.function_count(),
-                    segments: &mut self.segments,
-                    data_segments: &self.module.data.data,
-                };
-                flat.executor.resume_with_results(&flat.funcs, results, Some(&mut ctx))
-            }
-            Engine::Structured(executor) => executor.resume_with_results(results, resources, &mut self.segments),
-        }
+        let mut ctx = ExecContext {
+            resources,
+            global_addrs: &self.global_addresses,
+            memory_addrs: &self.memory_addresses,
+            table_addrs: &self.table_addresses,
+            types: &self.module.types.types,
+            functions: &self.entries,
+            num_imported: self.module.imports.function_count(),
+            segments: &mut self.segments,
+            data_segments: &self.module.data.data,
+        };
+        self.executor.resume_with_results(&self.funcs, results, Some(&mut ctx))
     }
 
     /// Get the FuncAddr for an exported function by name
@@ -290,18 +232,11 @@ impl Instance {
     /// Snapshot cumulative flat-bytecode dispatch counts, including start functions.
     ///
     /// Counts include the operation that traps, but no operation of a run the
-    /// instruction budget could not pay for. Host work is excluded. Structured
-    /// instances return `None`; counts survive completed and failed invocations.
+    /// instruction budget could not pay for. Host work is excluded. Counts
+    /// survive completed and failed invocations.
     #[cfg(feature = "instruction-profile")]
-    pub fn instruction_profile(&self) -> Option<super::profile::InstructionProfile<'_>> {
-        let Engine::Flat(flat) = &self.engine else {
-            return None;
-        };
-        Some(super::profile::InstructionProfile::new(
-            &self.module,
-            &flat.funcs,
-            flat.executor.instruction_counts(),
-        ))
+    pub fn instruction_profile(&self) -> super::profile::InstructionProfile<'_> {
+        super::profile::InstructionProfile::new(&self.module, &self.funcs, self.executor.instruction_counts())
     }
 
     /// Get an exported global value by name
@@ -384,26 +319,18 @@ impl Instance {
 
     /// Discard suspended activations the Store will not resume.
     pub(super) fn abandon_suspension(&mut self) {
-        match &mut self.engine {
-            Engine::Flat(flat) => flat.executor.reset(),
-            Engine::Structured(executor) => executor.reset(),
-        }
+        self.executor.reset();
     }
 
     /// Set an instruction budget limit for execution
     ///
-    /// Each interpreter operation consumes one unit. Counts depend on the
-    /// engine's representation: the structured engine traps before the
-    /// operation that would exceed the budget, the flat engine before the
-    /// straight-line run of operations that would, having charged each
-    /// waiting caller's run in full (see `invoke_export`). The limit covers
-    /// this instance only, persists across calls and suspension, and excludes
-    /// host work. Pass `None` to remove it.
+    /// Each bytecode operation consumes one unit. Execution traps before the
+    /// straight-line run of operations that would exceed the budget, having
+    /// charged each waiting caller's run in full (see `invoke_export`). The
+    /// limit covers this instance only, persists across calls and suspension,
+    /// and excludes host work. Pass `None` to remove it.
     pub fn set_instruction_budget(&mut self, budget: Option<u64>) {
-        match &mut self.engine {
-            Engine::Flat(flat) => flat.executor.set_instruction_budget(budget),
-            Engine::Structured(executor) => executor.set_instruction_budget(budget),
-        }
+        self.executor.set_instruction_budget(budget);
     }
 
     /// Initialise module globals with their init expressions

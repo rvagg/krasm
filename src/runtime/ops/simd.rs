@@ -2339,14 +2339,6 @@ mod tests {
     use crate::parser::instruction::MemArg;
     use crate::runtime::memory::Memory;
 
-    fn make_stack(values: Vec<Value>) -> Stack {
-        let mut stack = Stack::new();
-        for v in values {
-            stack.push(v);
-        }
-        stack
-    }
-
     fn v128_from_f32s(a: f32, b: f32, c: f32, d: f32) -> [u8; 16] {
         set_f32_lanes([a, b, c, d])
     }
@@ -2363,10 +2355,8 @@ mod tests {
         let data = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
         mem.write_bytes(100, &data).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(100)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load(&mem, addr, &memarg)).unwrap();
-        assert_eq!(stack.pop_v128().unwrap(), data);
+        assert_eq!(v128_load(&mem, 100, &memarg).unwrap(), data);
     }
 
     #[test]
@@ -2375,10 +2365,8 @@ mod tests {
         let data = [0xAA; 16];
         mem.write_bytes(200, &data).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(100)]);
         let memarg = MemArg { align: 0, offset: 100 };
-        stack.try_unary(|addr| v128_load(&mem, addr, &memarg)).unwrap();
-        assert_eq!(stack.pop_v128().unwrap(), data);
+        assert_eq!(v128_load(&mem, 100, &memarg).unwrap(), data);
     }
 
     #[test]
@@ -2386,20 +2374,16 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         let data = [10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160];
 
-        let mut stack = make_stack(vec![Value::I32(50), Value::V128(data)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack
-            .try_binary(|addr, value| v128_store(&mut mem, addr, value, &memarg))
-            .unwrap();
+        v128_store(&mut mem, 50, data, &memarg).unwrap();
         assert_eq!(mem.read_bytes(50, 16).unwrap(), data);
     }
 
     #[test]
     fn test_v128_load_oob() {
         let mem = Memory::new(1, None).unwrap();
-        let mut stack = make_stack(vec![Value::I32(65530)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        assert!(stack.try_unary(|addr| v128_load(&mem, addr, &memarg)).is_err());
+        assert!(v128_load(&mem, 65530, &memarg).is_err());
     }
 
     // ---- f32x4 arithmetic ----
@@ -2408,9 +2392,7 @@ mod tests {
     fn test_f32x4_add() {
         let a = v128_from_f32s(1.0, 2.0, 3.0, 4.0);
         let b = v128_from_f32s(10.0, 20.0, 30.0, 40.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_add).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_add(a, b));
         assert_eq!(result, [11.0, 22.0, 33.0, 44.0]);
     }
 
@@ -2418,9 +2400,7 @@ mod tests {
     fn test_f32x4_sub() {
         let a = v128_from_f32s(10.0, 20.0, 30.0, 40.0);
         let b = v128_from_f32s(1.0, 2.0, 3.0, 4.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_sub).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_sub(a, b));
         assert_eq!(result, [9.0, 18.0, 27.0, 36.0]);
     }
 
@@ -2428,9 +2408,7 @@ mod tests {
     fn test_f32x4_mul() {
         let a = v128_from_f32s(2.0, 3.0, 4.0, 5.0);
         let b = v128_from_f32s(10.0, 10.0, 10.0, 10.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_mul).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_mul(a, b));
         assert_eq!(result, [20.0, 30.0, 40.0, 50.0]);
     }
 
@@ -2438,9 +2416,7 @@ mod tests {
     fn test_f32x4_div() {
         let a = v128_from_f32s(10.0, 20.0, 30.0, 40.0);
         let b = v128_from_f32s(2.0, 4.0, 5.0, 8.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_div).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_div(a, b));
         assert_eq!(result, [5.0, 5.0, 6.0, 5.0]);
     }
 
@@ -2450,9 +2426,7 @@ mod tests {
     fn test_f32x4_abs_preserves_nan_payload() {
         let snan = f32::from_bits(0xFFA00000); // negative signaling NaN
         let a = v128_from_f32s(snan, -3.0, 0.0, -0.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_abs).unwrap();
-        let result = stack.pop_v128().unwrap();
+        let result = f32x4_abs(a);
         let lanes = get_f32_lanes(result);
         // abs of sNaN should clear sign bit, keep payload (not canonicalise)
         assert_eq!(lanes[0].to_bits(), 0x7FA00000);
@@ -2465,9 +2439,7 @@ mod tests {
     fn test_f32x4_neg_preserves_nan_payload() {
         let qnan = f32::from_bits(0x7FC00000); // positive canonical NaN
         let a = v128_from_f32s(qnan, 5.0, -5.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_neg).unwrap();
-        let result = stack.pop_v128().unwrap();
+        let result = f32x4_neg(a);
         let lanes = get_f32_lanes(result);
         assert_eq!(lanes[0].to_bits(), 0xFFC00000); // sign flipped, payload preserved
         assert_eq!(lanes[1], -5.0);
@@ -2478,9 +2450,7 @@ mod tests {
     #[test]
     fn test_f32x4_sqrt() {
         let a = v128_from_f32s(4.0, 9.0, 16.0, 25.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_sqrt).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_sqrt(a));
         assert_eq!(result, [2.0, 3.0, 4.0, 5.0]);
     }
 
@@ -2492,9 +2462,7 @@ mod tests {
         let snan = f32::from_bits(0x7F800001); // signaling NaN
         let a = v128_from_f32s(snan, 0.0, 0.0, 0.0);
         let b = v128_from_f32s(1.0, 0.0, 0.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_add).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_add(a, b));
         assert!(result[0].is_nan());
         // Quiet bit must be set
         assert_ne!(result[0].to_bits() & 0x00400000, 0);
@@ -2506,9 +2474,7 @@ mod tests {
     fn test_f32x4_eq() {
         let a = v128_from_f32s(1.0, 2.0, 3.0, f32::NAN);
         let b = v128_from_f32s(1.0, 3.0, 3.0, f32::NAN);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_eq).unwrap();
-        let result = stack.pop_v128().unwrap();
+        let result = f32x4_eq(a, b);
         let lanes: [u32; 4] = [
             u32::from_le_bytes(result[0..4].try_into().unwrap()),
             u32::from_le_bytes(result[4..8].try_into().unwrap()),
@@ -2525,9 +2491,7 @@ mod tests {
     fn test_f32x4_lt() {
         let a = v128_from_f32s(1.0, 5.0, 3.0, f32::NAN);
         let b = v128_from_f32s(2.0, 3.0, 3.0, 1.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_lt).unwrap();
-        let result = stack.pop_v128().unwrap();
+        let result = f32x4_lt(a, b);
         let lanes: [u32; 4] = [
             u32::from_le_bytes(result[0..4].try_into().unwrap()),
             u32::from_le_bytes(result[4..8].try_into().unwrap()),
@@ -2546,9 +2510,7 @@ mod tests {
     fn test_f32x4_min_zero_signs() {
         let a = v128_from_f32s(-0.0, 0.0, -0.0, 0.0);
         let b = v128_from_f32s(0.0, -0.0, -0.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_min).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_min(a, b));
         assert!(result[0].is_sign_negative()); // min(-0, +0) = -0
         assert!(result[1].is_sign_negative()); // min(+0, -0) = -0
     }
@@ -2557,9 +2519,7 @@ mod tests {
     fn test_f32x4_min_nan_propagation() {
         let a = v128_from_f32s(f32::NAN, 1.0, f32::NAN, 5.0);
         let b = v128_from_f32s(1.0, f32::NAN, f32::NAN, 3.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_min).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_min(a, b));
         assert!(result[0].is_nan()); // NaN propagated
         assert!(result[1].is_nan()); // NaN propagated
         assert!(result[2].is_nan()); // NaN propagated
@@ -2573,9 +2533,7 @@ mod tests {
         let snan = f32::from_bits(0x7F800001); // signaling NaN
         let a = v128_from_f32s(snan, 1.0, 0.0, 0.0);
         let b = v128_from_f32s(1.0, snan, 0.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_pmin).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_pmin(a, b));
         // pmin(sNaN, 1.0): b < a is false (NaN comparison), so result = a = sNaN
         assert_eq!(result[0].to_bits(), 0x7F800001); // sNaN preserved, NOT canonicalised
         // pmin(1.0, sNaN): b < a is false, so result = a = 1.0
@@ -2586,9 +2544,7 @@ mod tests {
     fn test_f32x4_pmax_basic() {
         let a = v128_from_f32s(1.0, 5.0, -1.0, 0.0);
         let b = v128_from_f32s(2.0, 3.0, -2.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f32x4_pmax).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_pmax(a, b));
         assert_eq!(result[0], 2.0); // a < b, so b
         assert_eq!(result[1], 5.0); // a not < b, so a
         assert_eq!(result[2], -1.0); // a not < b, so a
@@ -2599,9 +2555,7 @@ mod tests {
     #[test]
     fn test_f32x4_ceil() {
         let a = v128_from_f32s(1.1, -1.1, 2.0, -0.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_ceil).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_ceil(a));
         assert_eq!(result[0], 2.0);
         assert_eq!(result[1], -1.0);
         assert_eq!(result[2], 2.0);
@@ -2611,9 +2565,7 @@ mod tests {
     #[test]
     fn test_f32x4_nearest_ties_to_even() {
         let a = v128_from_f32s(2.5, 3.5, -2.5, -3.5);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_nearest).unwrap();
-        let result = get_f32_lanes(stack.pop_v128().unwrap());
+        let result = get_f32_lanes(f32x4_nearest(a));
         assert_eq!(result[0], 2.0); // ties to even
         assert_eq!(result[1], 4.0); // ties to even
         assert_eq!(result[2], -2.0);
@@ -2626,9 +2578,7 @@ mod tests {
     fn test_f64x2_add() {
         let a = v128_from_f64s(1.5, 2.5);
         let b = v128_from_f64s(10.0, 20.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f64x2_add).unwrap();
-        let result = get_f64_lanes(stack.pop_v128().unwrap());
+        let result = get_f64_lanes(f64x2_add(a, b));
         assert_eq!(result, [11.5, 22.5]);
     }
 
@@ -2636,9 +2586,7 @@ mod tests {
     fn test_f64x2_neg_preserves_nan_payload() {
         let snan = f64::from_bits(0x7FF0000000000001);
         let a = v128_from_f64s(snan, -5.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f64x2_neg).unwrap();
-        let result = get_f64_lanes(stack.pop_v128().unwrap());
+        let result = get_f64_lanes(f64x2_neg(a));
         // Sign bit flipped, payload preserved
         assert_eq!(result[0].to_bits(), 0xFFF0000000000001);
         assert_eq!(result[1], 5.0);
@@ -2648,9 +2596,7 @@ mod tests {
     fn test_f64x2_eq() {
         let a = v128_from_f64s(1.0, f64::NAN);
         let b = v128_from_f64s(1.0, f64::NAN);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f64x2_eq).unwrap();
-        let result = stack.pop_v128().unwrap();
+        let result = f64x2_eq(a, b);
         let lane0 = u64::from_le_bytes(result[0..8].try_into().unwrap());
         let lane1 = u64::from_le_bytes(result[8..16].try_into().unwrap());
         assert_eq!(lane0, 0xFFFFFFFFFFFFFFFF); // 1.0 == 1.0
@@ -2662,9 +2608,7 @@ mod tests {
         let snan = f64::from_bits(0x7FF4000000000000); // signaling NaN
         let a = v128_from_f64s(snan, 1.0);
         let b = v128_from_f64s(1.0, 2.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f64x2_pmin).unwrap();
-        let result = get_f64_lanes(stack.pop_v128().unwrap());
+        let result = get_f64_lanes(f64x2_pmin(a, b));
         // pmin(sNaN, 1.0): b < a is false, so result = a = sNaN preserved
         assert_eq!(result[0].to_bits(), 0x7FF4000000000000);
         assert_eq!(result[1], 1.0); // pmin(1.0, 2.0) = 1.0
@@ -2674,9 +2618,7 @@ mod tests {
     fn test_f64x2_min_nan_propagation() {
         let a = v128_from_f64s(f64::NAN, 5.0);
         let b = v128_from_f64s(1.0, 3.0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(f64x2_min).unwrap();
-        let result = get_f64_lanes(stack.pop_v128().unwrap());
+        let result = get_f64_lanes(f64x2_min(a, b));
         assert!(result[0].is_nan());
         assert_eq!(result[1], 3.0);
     }
@@ -2733,18 +2675,14 @@ mod tests {
     fn test_i32x4_add() {
         let a = v128_from_i32s(1, 2, 3, 4);
         let b = v128_from_i32s(10, 20, 30, 40);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_add).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [11, 22, 33, 44]);
+        assert_eq!(get_i32x4_lanes(i32x4_add(a, b)), [11, 22, 33, 44]);
     }
 
     #[test]
     fn test_i32x4_add_wrapping() {
         let a = v128_from_i32s(i32::MAX, i32::MIN, 0, -1);
         let b = v128_from_i32s(1, -1, 0, 1);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_add).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_add(a, b));
         assert_eq!(r[0], i32::MIN); // wraps
         assert_eq!(r[1], i32::MAX); // wraps
         assert_eq!(r[2], 0);
@@ -2755,26 +2693,20 @@ mod tests {
     fn test_i32x4_sub() {
         let a = v128_from_i32s(10, 20, 30, 40);
         let b = v128_from_i32s(1, 2, 3, 4);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_sub).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [9, 18, 27, 36]);
+        assert_eq!(get_i32x4_lanes(i32x4_sub(a, b)), [9, 18, 27, 36]);
     }
 
     #[test]
     fn test_i32x4_mul() {
         let a = v128_from_i32s(2, -3, 4, 0);
         let b = v128_from_i32s(5, 7, -8, 100);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_mul).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [10, -21, -32, 0]);
+        assert_eq!(get_i32x4_lanes(i32x4_mul(a, b)), [10, -21, -32, 0]);
     }
 
     #[test]
     fn test_i32x4_neg() {
         let a = v128_from_i32s(1, -1, 0, i32::MIN);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_neg).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_neg(a));
         assert_eq!(r[0], -1);
         assert_eq!(r[1], 1);
         assert_eq!(r[2], 0);
@@ -2784,9 +2716,7 @@ mod tests {
     #[test]
     fn test_i32x4_abs() {
         let a = v128_from_i32s(-5, 5, 0, i32::MIN);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_abs).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_abs(a));
         assert_eq!(r[0], 5);
         assert_eq!(r[1], 5);
         assert_eq!(r[2], 0);
@@ -2799,35 +2729,27 @@ mod tests {
     fn test_i64x2_add() {
         let a = v128_from_i64s(100, -200);
         let b = v128_from_i64s(50, 300);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i64x2_add).unwrap();
-        assert_eq!(get_i64x2_lanes(stack.pop_v128().unwrap()), [150, 100]);
+        assert_eq!(get_i64x2_lanes(i64x2_add(a, b)), [150, 100]);
     }
 
     #[test]
     fn test_i64x2_sub() {
         let a = v128_from_i64s(100, 200);
         let b = v128_from_i64s(50, 300);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i64x2_sub).unwrap();
-        assert_eq!(get_i64x2_lanes(stack.pop_v128().unwrap()), [50, -100]);
+        assert_eq!(get_i64x2_lanes(i64x2_sub(a, b)), [50, -100]);
     }
 
     #[test]
     fn test_i64x2_mul() {
         let a = v128_from_i64s(7, -3);
         let b = v128_from_i64s(6, 4);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i64x2_mul).unwrap();
-        assert_eq!(get_i64x2_lanes(stack.pop_v128().unwrap()), [42, -12]);
+        assert_eq!(get_i64x2_lanes(i64x2_mul(a, b)), [42, -12]);
     }
 
     #[test]
     fn test_i64x2_neg() {
         let a = v128_from_i64s(1, i64::MIN);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i64x2_neg).unwrap();
-        let r = get_i64x2_lanes(stack.pop_v128().unwrap());
+        let r = get_i64x2_lanes(i64x2_neg(a));
         assert_eq!(r[0], -1);
         assert_eq!(r[1], i64::MIN); // wrapping
     }
@@ -2835,9 +2757,7 @@ mod tests {
     #[test]
     fn test_i64x2_abs() {
         let a = v128_from_i64s(-42, 42);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i64x2_abs).unwrap();
-        assert_eq!(get_i64x2_lanes(stack.pop_v128().unwrap()), [42, 42]);
+        assert_eq!(get_i64x2_lanes(i64x2_abs(a)), [42, 42]);
     }
 
     // ---- 3. i8x16 arithmetic ----
@@ -2846,9 +2766,7 @@ mod tests {
     fn test_i8x16_add() {
         let a = v128_from_i8s([1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4, -5, -6, -7, -8]);
         let b = v128_from_i8s([10, 20, 30, 40, 50, 60, 70, 80, 1, 2, 3, 4, 5, 6, 7, 8]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_add).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_add(a, b));
         assert_eq!(r[0], 11);
         assert_eq!(r[8], 0);
     }
@@ -2857,9 +2775,7 @@ mod tests {
     fn test_i8x16_add_wrapping_overflow() {
         let a = v128_from_i8s([127, -128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i8s([1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_add).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_add(a, b));
         assert_eq!(r[0], -128); // 127 + 1 wraps to -128
         assert_eq!(r[1], 127); // -128 + (-1) wraps to 127
     }
@@ -2868,17 +2784,13 @@ mod tests {
     fn test_i8x16_sub() {
         let a = v128_from_i8s([10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i8s([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_sub).unwrap();
-        assert_eq!(get_i8x16_lanes(stack.pop_v128().unwrap())[0], 7);
+        assert_eq!(get_i8x16_lanes(i8x16_sub(a, b))[0], 7);
     }
 
     #[test]
     fn test_i8x16_neg() {
         let a = v128_from_i8s([1, -1, 0, 127, -128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i8x16_neg).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_neg(a));
         assert_eq!(r[0], -1);
         assert_eq!(r[1], 1);
         assert_eq!(r[2], 0);
@@ -2889,9 +2801,7 @@ mod tests {
     #[test]
     fn test_i8x16_abs() {
         let a = v128_from_i8s([-5, 5, 0, -128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i8x16_abs).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_abs(a));
         assert_eq!(r[0], 5);
         assert_eq!(r[1], 5);
         assert_eq!(r[2], 0);
@@ -2904,21 +2814,14 @@ mod tests {
     fn test_i16x8_add() {
         let a = v128_from_i16s([1, 2, 3, 4, 5, 6, 7, 8]);
         let b = v128_from_i16s([10, 20, 30, 40, 50, 60, 70, 80]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_add).unwrap();
-        assert_eq!(
-            get_i16x8_lanes(stack.pop_v128().unwrap()),
-            [11, 22, 33, 44, 55, 66, 77, 88]
-        );
+        assert_eq!(get_i16x8_lanes(i16x8_add(a, b)), [11, 22, 33, 44, 55, 66, 77, 88]);
     }
 
     #[test]
     fn test_i16x8_sub() {
         let a = v128_from_i16s([100, 200, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i16s([50, 300, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_sub).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_sub(a, b));
         assert_eq!(r[0], 50);
         assert_eq!(r[1], -100);
     }
@@ -2927,9 +2830,7 @@ mod tests {
     fn test_i16x8_mul() {
         let a = v128_from_i16s([3, -4, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i16s([7, 5, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_mul).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_mul(a, b));
         assert_eq!(r[0], 21);
         assert_eq!(r[1], -20);
     }
@@ -2937,9 +2838,7 @@ mod tests {
     #[test]
     fn test_i16x8_neg() {
         let a = v128_from_i16s([1, -1, i16::MIN, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i16x8_neg).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_neg(a));
         assert_eq!(r[0], -1);
         assert_eq!(r[1], 1);
         assert_eq!(r[2], i16::MIN); // wrapping
@@ -2948,9 +2847,7 @@ mod tests {
     #[test]
     fn test_i16x8_abs() {
         let a = v128_from_i16s([-10, 10, 0, i16::MIN, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i16x8_abs).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_abs(a));
         assert_eq!(r[0], 10);
         assert_eq!(r[1], 10);
         assert_eq!(r[2], 0);
@@ -2963,9 +2860,7 @@ mod tests {
     fn test_i8x16_add_sat_s_clamp() {
         let a = v128_from_i8s([127, -128, 100, -100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i8s([1, -1, 100, -100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_add_sat_s).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_add_sat_s(a, b));
         assert_eq!(r[0], 127); // saturates at max
         assert_eq!(r[1], -128); // saturates at min
         assert_eq!(r[2], 127); // 200 clamped
@@ -2976,9 +2871,7 @@ mod tests {
     fn test_i8x16_add_sat_u_clamp() {
         let a = v128_from_u8s([255, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_u8s([1, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_add_sat_u).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_add_sat_u(a, b));
         assert_eq!(r[0], 255); // saturates at 255
         assert_eq!(r[1], 255); // 300 clamped to 255
     }
@@ -2987,9 +2880,7 @@ mod tests {
     fn test_i16x8_sub_sat_s() {
         let a = v128_from_i16s([-32000, 32000, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i16s([1000, -1000, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_sub_sat_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_sub_sat_s(a, b));
         assert_eq!(r[0], -32768); // saturates
         assert_eq!(r[1], 32767); // saturates
     }
@@ -2998,32 +2889,24 @@ mod tests {
 
     #[test]
     fn test_i32x4_splat() {
-        let mut stack = make_stack(vec![Value::I32(42)]);
-        stack.unary(i32x4_splat).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [42, 42, 42, 42]);
+        assert_eq!(get_i32x4_lanes(i32x4_splat(42)), [42, 42, 42, 42]);
     }
 
     #[test]
     fn test_i8x16_splat() {
-        let mut stack = make_stack(vec![Value::I32(0xFF)]);
-        stack.unary(i8x16_splat).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_splat(0xFF));
         assert_eq!(r, [-1i8; 16]); // 0xFF truncated to i8 = -1
     }
 
     #[test]
     fn test_f32x4_splat() {
-        let mut stack = make_stack(vec![Value::F32(3.14)]);
-        stack.unary(f32x4_splat).unwrap();
-        let r = get_f32_lanes(stack.pop_v128().unwrap());
+        let r = get_f32_lanes(f32x4_splat(3.14));
         assert_eq!(r, [3.14, 3.14, 3.14, 3.14]);
     }
 
     #[test]
     fn test_i64x2_splat() {
-        let mut stack = make_stack(vec![Value::I64(999)]);
-        stack.unary(i64x2_splat).unwrap();
-        assert_eq!(get_i64x2_lanes(stack.pop_v128().unwrap()), [999, 999]);
+        assert_eq!(get_i64x2_lanes(i64x2_splat(999)), [999, 999]);
     }
 
     // ---- 7. Extract lane ----
@@ -3031,29 +2914,21 @@ mod tests {
     #[test]
     fn test_i32x4_extract_lane() {
         let a = v128_from_i32s(10, 20, 30, 40);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(|a| i32x4_extract_lane(a, 2)).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 30);
+        assert_eq!(i32x4_extract_lane(a, 2), 30);
     }
 
     #[test]
     fn test_i8x16_extract_lane_s_sign_extension() {
         let a = v128_from_u8s([0xFF, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(|a| i8x16_extract_lane_s(a, 0)).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), -1); // 0xFF sign-extended
+        assert_eq!(i8x16_extract_lane_s(a, 0), -1); // 0xFF sign-extended
 
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(|a| i8x16_extract_lane_s(a, 1)).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 127); // 0x7F stays positive
+        assert_eq!(i8x16_extract_lane_s(a, 1), 127); // 0x7F stays positive
     }
 
     #[test]
     fn test_i8x16_extract_lane_u() {
         let a = v128_from_u8s([0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(|a| i8x16_extract_lane_u(a, 0)).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 255); // zero-extended
+        assert_eq!(i8x16_extract_lane_u(a, 0), 255); // zero-extended
     }
 
     // ---- 8. Replace lane ----
@@ -3061,9 +2936,7 @@ mod tests {
     #[test]
     fn test_i32x4_replace_lane() {
         let a = v128_from_i32s(1, 2, 3, 4);
-        let mut stack = make_stack(vec![Value::V128(a), Value::I32(99)]);
-        stack.binary(|a, b| i32x4_replace_lane(a, b, 2)).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [1, 2, 99, 4]);
+        assert_eq!(get_i32x4_lanes(i32x4_replace_lane(a, 99, 2)), [1, 2, 99, 4]);
     }
 
     // ---- 9. Integer comparisons ----
@@ -3072,9 +2945,7 @@ mod tests {
     fn test_i32x4_eq() {
         let a = v128_from_i32s(1, 2, 3, 4);
         let b = v128_from_i32s(1, 99, 3, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_eq).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_eq(a, b));
         assert_eq!(r[0], 0xFFFFFFFF); // equal
         assert_eq!(r[1], 0x00000000); // not equal
         assert_eq!(r[2], 0xFFFFFFFF); // equal
@@ -3085,9 +2956,7 @@ mod tests {
     fn test_i32x4_lt_s() {
         let a = v128_from_i32s(-1, 5, i32::MIN, 0);
         let b = v128_from_i32s(0, 5, i32::MAX, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_lt_s).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_lt_s(a, b));
         assert_eq!(r[0], 0xFFFFFFFF); // -1 < 0 (signed)
         assert_eq!(r[1], 0x00000000); // 5 not < 5
         assert_eq!(r[2], 0xFFFFFFFF); // MIN < MAX
@@ -3099,9 +2968,7 @@ mod tests {
         // As unsigned, -1 (0xFFFFFFFF) is MAX, so it's > 0
         let a = v128_from_i32s(-1, 0, 1, -2);
         let b = v128_from_i32s(0, 1, 0, -1);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_lt_u).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_lt_u(a, b));
         assert_eq!(r[0], 0x00000000); // 0xFFFFFFFF not < 0 (unsigned)
         assert_eq!(r[1], 0xFFFFFFFF); // 0 < 1
         assert_eq!(r[2], 0x00000000); // 1 not < 0
@@ -3112,9 +2979,7 @@ mod tests {
     fn test_i8x16_eq() {
         let a = v128_from_i8s([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
         let b = v128_from_i8s([1, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 0, 13, 0, 15, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_eq).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_eq(a, b));
         assert_eq!(r[0], -1); // equal -> 0xFF
         assert_eq!(r[1], 0); // not equal
         assert_eq!(r[2], -1); // equal
@@ -3127,9 +2992,7 @@ mod tests {
     fn test_v128_and() {
         let a = v128_from_u32s(0xFF00FF00, 0x0F0F0F0F, 0, 0xFFFFFFFF);
         let b = v128_from_u32s(0xFFFF0000, 0xF0F0F0F0, 0xFFFFFFFF, 0x12345678);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(v128_and).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(v128_and(a, b));
         assert_eq!(r[0], 0xFF000000);
         assert_eq!(r[1], 0x00000000);
         assert_eq!(r[2], 0x00000000);
@@ -3140,26 +3003,20 @@ mod tests {
     fn test_v128_or() {
         let a = v128_from_u32s(0xFF000000, 0, 0, 0);
         let b = v128_from_u32s(0x00FF0000, 0, 0, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(v128_or).unwrap();
-        assert_eq!(get_u32x4_lanes(stack.pop_v128().unwrap())[0], 0xFFFF0000);
+        assert_eq!(get_u32x4_lanes(v128_or(a, b))[0], 0xFFFF0000);
     }
 
     #[test]
     fn test_v128_xor() {
         let a = v128_from_u32s(0xFFFF0000, 0, 0, 0);
         let b = v128_from_u32s(0xFF00FF00, 0, 0, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(v128_xor).unwrap();
-        assert_eq!(get_u32x4_lanes(stack.pop_v128().unwrap())[0], 0x00FFFF00);
+        assert_eq!(get_u32x4_lanes(v128_xor(a, b))[0], 0x00FFFF00);
     }
 
     #[test]
     fn test_v128_not() {
         let a = v128_from_u32s(0x00000000, 0xFFFFFFFF, 0x0F0F0F0F, 0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(v128_not).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(v128_not(a));
         assert_eq!(r[0], 0xFFFFFFFF);
         assert_eq!(r[1], 0x00000000);
         assert_eq!(r[2], 0xF0F0F0F0);
@@ -3170,9 +3027,7 @@ mod tests {
         // andnot(a, b) = a & ~b
         let a = v128_from_u32s(0xFF00FF00, 0, 0, 0);
         let b = v128_from_u32s(0xFFFF0000, 0, 0, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(v128_andnot).unwrap();
-        assert_eq!(get_u32x4_lanes(stack.pop_v128().unwrap())[0], 0x0000FF00);
+        assert_eq!(get_u32x4_lanes(v128_andnot(a, b))[0], 0x0000FF00);
     }
 
     #[test]
@@ -3181,23 +3036,17 @@ mod tests {
         let v1 = v128_from_u32s(0xAAAAAAAA, 0, 0, 0);
         let v2 = v128_from_u32s(0x55555555, 0, 0, 0);
         let mask = v128_from_u32s(0xFF00FF00, 0, 0, 0);
-        let mut stack = make_stack(vec![Value::V128(v1), Value::V128(v2), Value::V128(mask)]);
-        stack.ternary(v128_bitselect).unwrap();
-        assert_eq!(get_u32x4_lanes(stack.pop_v128().unwrap())[0], 0xAA55AA55);
+        assert_eq!(get_u32x4_lanes(v128_bitselect(v1, v2, mask))[0], 0xAA55AA55);
     }
 
     #[test]
     fn test_v128_any_true() {
         let zero = [0u8; 16];
-        let mut stack = make_stack(vec![Value::V128(zero)]);
-        stack.unary(v128_any_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 0);
+        assert_eq!(v128_any_true(zero), 0);
 
         let mut nonzero = [0u8; 16];
         nonzero[7] = 1;
-        let mut stack = make_stack(vec![Value::V128(nonzero)]);
-        stack.unary(v128_any_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 1);
+        assert_eq!(v128_any_true(nonzero), 1);
     }
 
     // ---- 11. All_true and bitmask ----
@@ -3205,27 +3054,19 @@ mod tests {
     #[test]
     fn test_i8x16_all_true() {
         let a = v128_from_i8s([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i8x16_all_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 1);
+        assert_eq!(i8x16_all_true(a), 1);
 
         let b = v128_from_i8s([1, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
-        let mut stack = make_stack(vec![Value::V128(b)]);
-        stack.unary(i8x16_all_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 0);
+        assert_eq!(i8x16_all_true(b), 0);
     }
 
     #[test]
     fn test_i32x4_all_true() {
         let a = v128_from_i32s(1, 2, 3, 4);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_all_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 1);
+        assert_eq!(i32x4_all_true(a), 1);
 
         let b = v128_from_i32s(1, 0, 3, 4);
-        let mut stack = make_stack(vec![Value::V128(b)]);
-        stack.unary(i32x4_all_true).unwrap();
-        assert_eq!(stack.pop_i32().unwrap(), 0);
+        assert_eq!(i32x4_all_true(b), 0);
     }
 
     #[test]
@@ -3235,18 +3076,14 @@ mod tests {
         bytes[0] = 0x80; // bit 0 set
         bytes[3] = 0xFF; // bit 3 set
         bytes[15] = 0x80; // bit 15 set
-        let mut stack = make_stack(vec![Value::V128(bytes)]);
-        stack.unary(i8x16_bitmask).unwrap();
-        let r = stack.pop_i32().unwrap();
+        let r = i8x16_bitmask(bytes);
         assert_eq!(r, (1 << 0) | (1 << 3) | (1 << 15));
     }
 
     #[test]
     fn test_i32x4_bitmask() {
         let a = v128_from_i32s(-1, 0, -1, 0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_bitmask).unwrap();
-        let r = stack.pop_i32().unwrap();
+        let r = i32x4_bitmask(a);
         assert_eq!(r, 0b0101); // lanes 0 and 2 have MSB set
     }
 
@@ -3255,17 +3092,13 @@ mod tests {
     #[test]
     fn test_i32x4_shl() {
         let a = v128_from_i32s(1, 2, 3, 0x80000000u32 as i32);
-        let mut stack = make_stack(vec![Value::V128(a), Value::I32(4)]);
-        stack.binary(i32x4_shl).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [16, 32, 48, 0]);
+        assert_eq!(get_i32x4_lanes(i32x4_shl(a, 4)), [16, 32, 48, 0]);
     }
 
     #[test]
     fn test_i32x4_shr_s() {
         let a = v128_from_i32s(-16, 16, -1, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::I32(2)]);
-        stack.binary(i32x4_shr_s).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_shr_s(a, 2));
         assert_eq!(r[0], -4); // arithmetic shift preserves sign
         assert_eq!(r[1], 4);
         assert_eq!(r[2], -1); // -1 >> n stays -1
@@ -3274,9 +3107,7 @@ mod tests {
     #[test]
     fn test_i32x4_shr_u() {
         let a = v128_from_i32s(-1, 0, 256, 0);
-        let mut stack = make_stack(vec![Value::V128(a), Value::I32(8)]);
-        stack.binary(i32x4_shr_u).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_shr_u(a, 8));
         assert_eq!(r[0], 0x00FFFFFF); // logical shift, zero-fill
         assert_eq!(r[2], 1);
     }
@@ -3285,9 +3116,8 @@ mod tests {
     fn test_i8x16_shl_mask() {
         // Shift amount masked to 3 bits (mod 8)
         let a = v128_from_u8s([1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::I32(9)]); // 9 & 7 = 1
-        stack.binary(i8x16_shl).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        // 9 & 7 = 1
+        let r = get_u8x16_lanes(i8x16_shl(a, 9));
         assert_eq!(r[0], 2); // 1 << 1
         assert_eq!(r[1], 4); // 2 << 1
     }
@@ -3298,27 +3128,21 @@ mod tests {
     fn test_i32x4_min_s() {
         let a = v128_from_i32s(-1, 5, i32::MIN, 0);
         let b = v128_from_i32s(0, 3, 0, i32::MAX);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_min_s).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap()), [-1, 3, i32::MIN, 0]);
+        assert_eq!(get_i32x4_lanes(i32x4_min_s(a, b)), [-1, 3, i32::MIN, 0]);
     }
 
     #[test]
     fn test_i32x4_max_u() {
         let a = v128_from_u32s(0, 5, 0xFFFFFFFF, 100);
         let b = v128_from_u32s(1, 3, 0, 200);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_max_u).unwrap();
-        assert_eq!(get_u32x4_lanes(stack.pop_v128().unwrap()), [1, 5, 0xFFFFFFFF, 200]);
+        assert_eq!(get_u32x4_lanes(i32x4_max_u(a, b)), [1, 5, 0xFFFFFFFF, 200]);
     }
 
     #[test]
     fn test_i8x16_avgr_u() {
         let a = v128_from_u8s([0, 10, 255, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_u8s([1, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_avgr_u).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_avgr_u(a, b));
         assert_eq!(r[0], 1); // (0 + 1 + 1) / 2 = 1
         assert_eq!(r[1], 11); // (10 + 11 + 1) / 2 = 11
         assert_eq!(r[2], 128); // (255 + 0 + 1) / 2 = 128
@@ -3328,9 +3152,7 @@ mod tests {
     #[test]
     fn test_i8x16_popcnt() {
         let a = v128_from_u8s([0, 1, 3, 7, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i8x16_popcnt).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_popcnt(a));
         assert_eq!(r[0], 0);
         assert_eq!(r[1], 1);
         assert_eq!(r[2], 2);
@@ -3346,9 +3168,7 @@ mod tests {
         let a = v128_from_u8s([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
         let b = v128_from_u8s([30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]);
         let lanes: [u8; 16] = [0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23];
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(|a, b| i8x16_shuffle(a, b, &lanes)).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_shuffle(a, b, &lanes));
         assert_eq!(r[0], 10); // from a[0]
         assert_eq!(r[1], 30); // from b[0]
         assert_eq!(r[2], 11); // from a[1]
@@ -3359,9 +3179,7 @@ mod tests {
     fn test_i8x16_swizzle() {
         let a = v128_from_u8s([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160]);
         let idx = v128_from_u8s([0, 2, 4, 6, 15, 255, 16, 128, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(idx)]);
-        stack.binary(i8x16_swizzle).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_swizzle(a, idx));
         assert_eq!(r[0], 10); // a[0]
         assert_eq!(r[1], 30); // a[2]
         assert_eq!(r[2], 50); // a[4]
@@ -3377,9 +3195,7 @@ mod tests {
     fn test_i8x16_narrow_i16x8_s() {
         let a = v128_from_i16s([0, 127, -128, 200, -200, 50, -50, 0]);
         let b = v128_from_i16s([1, -1, 1000, -1000, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_narrow_i16x8_s).unwrap();
-        let r = get_i8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_i8x16_lanes(i8x16_narrow_i16x8_s(a, b));
         assert_eq!(r[0], 0);
         assert_eq!(r[1], 127);
         assert_eq!(r[2], -128);
@@ -3395,9 +3211,7 @@ mod tests {
     fn test_i8x16_narrow_i16x8_u() {
         let a = v128_from_i16s([0, 255, 256, -1, 128, 0, 0, 0]);
         let b = v128_from_i16s([100, 300, -5, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i8x16_narrow_i16x8_u).unwrap();
-        let r = get_u8x16_lanes(stack.pop_v128().unwrap());
+        let r = get_u8x16_lanes(i8x16_narrow_i16x8_u(a, b));
         assert_eq!(r[0], 0);
         assert_eq!(r[1], 255);
         assert_eq!(r[2], 255); // 256 clamped to 255
@@ -3413,9 +3227,7 @@ mod tests {
     #[test]
     fn test_i32x4_trunc_sat_f32x4_s() {
         let a = v128_from_f32s(1.9, -2.9, f32::NAN, f32::INFINITY);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_trunc_sat_f32x4_s).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_trunc_sat_f32x4_s(a));
         assert_eq!(r[0], 1);
         assert_eq!(r[1], -2);
         assert_eq!(r[2], 0); // NaN -> 0
@@ -3425,17 +3237,13 @@ mod tests {
     #[test]
     fn test_i32x4_trunc_sat_f32x4_s_neg_inf() {
         let a = v128_from_f32s(f32::NEG_INFINITY, 0.0, 0.0, 0.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_trunc_sat_f32x4_s).unwrap();
-        assert_eq!(get_i32x4_lanes(stack.pop_v128().unwrap())[0], i32::MIN);
+        assert_eq!(get_i32x4_lanes(i32x4_trunc_sat_f32x4_s(a))[0], i32::MIN);
     }
 
     #[test]
     fn test_i32x4_trunc_sat_f32x4_u() {
         let a = v128_from_f32s(1.9, -1.0, f32::NAN, 4294967040.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_trunc_sat_f32x4_u).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_trunc_sat_f32x4_u(a));
         assert_eq!(r[0], 1);
         assert_eq!(r[1], 0); // negative -> 0
         assert_eq!(r[2], 0); // NaN -> 0
@@ -3445,9 +3253,7 @@ mod tests {
     #[test]
     fn test_f32x4_convert_i32x4_s() {
         let a = v128_from_i32s(0, 1, -1, i32::MAX);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_convert_i32x4_s).unwrap();
-        let r = get_f32_lanes(stack.pop_v128().unwrap());
+        let r = get_f32_lanes(f32x4_convert_i32x4_s(a));
         assert_eq!(r[0], 0.0);
         assert_eq!(r[1], 1.0);
         assert_eq!(r[2], -1.0);
@@ -3457,9 +3263,7 @@ mod tests {
     #[test]
     fn test_f64x2_promote_low_f32x4() {
         let a = v128_from_f32s(1.5, -2.5, 99.0, 100.0);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f64x2_promote_low_f32x4).unwrap();
-        let r = get_f64_lanes(stack.pop_v128().unwrap());
+        let r = get_f64_lanes(f64x2_promote_low_f32x4(a));
         assert_eq!(r[0], 1.5); // exact promotion
         assert_eq!(r[1], -2.5);
     }
@@ -3467,9 +3271,7 @@ mod tests {
     #[test]
     fn test_f32x4_demote_f64x2_zero() {
         let a = v128_from_f64s(1.5, -2.5);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(f32x4_demote_f64x2_zero).unwrap();
-        let r = get_f32_lanes(stack.pop_v128().unwrap());
+        let r = get_f32_lanes(f32x4_demote_f64x2_zero(a));
         assert_eq!(r[0], 1.5);
         assert_eq!(r[1], -2.5);
         assert_eq!(r[2], 0.0); // zero-filled
@@ -3481,9 +3283,7 @@ mod tests {
     #[test]
     fn test_i16x8_extend_low_i8x16_s() {
         let a = v128_from_i8s([-1, 127, -128, 0, 1, 2, 3, 4, 99, 99, 99, 99, 99, 99, 99, 99]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i16x8_extend_low_i8x16_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_extend_low_i8x16_s(a));
         assert_eq!(r[0], -1); // sign-extended
         assert_eq!(r[1], 127);
         assert_eq!(r[2], -128); // sign-extended
@@ -3493,9 +3293,7 @@ mod tests {
     #[test]
     fn test_i32x4_extend_high_i16x8_u() {
         let a = v128_from_i16s([0, 0, 0, 0, 1, 0xFFFF_u16 as i16, 0x8000_u16 as i16, 100]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i32x4_extend_high_i16x8_u).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_extend_high_i16x8_u(a));
         assert_eq!(r[0], 1);
         assert_eq!(r[1], 65535); // zero-extended
         assert_eq!(r[2], 32768); // zero-extended
@@ -3508,9 +3306,7 @@ mod tests {
     fn test_i16x8_extmul_low_i8x16_s() {
         let a = v128_from_i8s([-1, 2, -128, 127, 0, 0, 0, 0, 99, 99, 99, 99, 99, 99, 99, 99]);
         let b = v128_from_i8s([2, 3, 2, 2, 0, 0, 0, 0, 99, 99, 99, 99, 99, 99, 99, 99]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_extmul_low_i8x16_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_extmul_low_i8x16_s(a, b));
         assert_eq!(r[0], -2); // -1 * 2
         assert_eq!(r[1], 6); // 2 * 3
         assert_eq!(r[2], -256); // -128 * 2
@@ -3521,9 +3317,7 @@ mod tests {
     fn test_i32x4_extmul_high_i16x8_u() {
         let a = v128_from_i16s([0, 0, 0, 0, 100, 0xFFFF_u16 as i16, 0, 1]);
         let b = v128_from_i16s([0, 0, 0, 0, 200, 2, 0, 1]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_extmul_high_i16x8_u).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(i32x4_extmul_high_i16x8_u(a, b));
         assert_eq!(r[0], 20000); // 100 * 200
         assert_eq!(r[1], 131070); // 65535 * 2
         assert_eq!(r[2], 0);
@@ -3535,9 +3329,7 @@ mod tests {
     #[test]
     fn test_i16x8_extadd_pairwise_i8x16_s() {
         let a = v128_from_i8s([1, 2, -1, -2, 127, 127, -128, -128, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a)]);
-        stack.unary(i16x8_extadd_pairwise_i8x16_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_extadd_pairwise_i8x16_s(a));
         assert_eq!(r[0], 3); // 1 + 2
         assert_eq!(r[1], -3); // -1 + -2
         assert_eq!(r[2], 254); // 127 + 127
@@ -3550,9 +3342,7 @@ mod tests {
     fn test_i32x4_dot_i16x8_s() {
         let a = v128_from_i16s([1, 2, 3, 4, 5, 6, 7, 8]);
         let b = v128_from_i16s([10, 20, 30, 40, 50, 60, 70, 80]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_dot_i16x8_s).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_dot_i16x8_s(a, b));
         // dot products: [1*10+2*20, 3*30+4*40, 5*50+6*60, 7*70+8*80]
         assert_eq!(r, [50, 250, 610, 1130]);
     }
@@ -3561,9 +3351,7 @@ mod tests {
     fn test_i32x4_dot_i16x8_s_negative() {
         let a = v128_from_i16s([-1, -1, i16::MIN, i16::MAX, 0, 0, 0, 0]);
         let b = v128_from_i16s([1, 1, 1, 1, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i32x4_dot_i16x8_s).unwrap();
-        let r = get_i32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_i32x4_lanes(i32x4_dot_i16x8_s(a, b));
         assert_eq!(r[0], -2); // -1*1 + -1*1
         assert_eq!(r[1], -1); // -32768 + 32767
     }
@@ -3575,9 +3363,7 @@ mod tests {
         // Q15 format: 0x7FFF represents ~1.0, 0x4000 represents 0.5
         let a = v128_from_i16s([0x4000, 0x7FFF, -0x4000, 0, 0, 0, 0, 0]);
         let b = v128_from_i16s([0x4000, 0x7FFF, 0x7FFF, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_q15mulr_sat_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_q15mulr_sat_s(a, b));
         // (0x4000 * 0x4000 + 0x4000) >> 15 = (0x10000000 + 0x4000) >> 15 = 0x2001
         assert_eq!(r[0], 0x2000);
         // (0x7FFF * 0x7FFF + 0x4000) >> 15 = near max
@@ -3589,9 +3375,7 @@ mod tests {
         // -32768 * -32768 overflows i16 range after the Q15 shift
         let a = v128_from_i16s([i16::MIN, 0, 0, 0, 0, 0, 0, 0]);
         let b = v128_from_i16s([i16::MIN, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::V128(a), Value::V128(b)]);
-        stack.binary(i16x8_q15mulr_sat_s).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(i16x8_q15mulr_sat_s(a, b));
         assert_eq!(r[0], i16::MAX); // saturates to 32767
     }
 
@@ -3602,10 +3386,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_u8(50, 0xAB).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(50)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load8_splat(&mem, addr, &memarg)).unwrap();
-        let r = stack.pop_v128().unwrap();
+        let r = v128_load8_splat(&mem, 50, &memarg).unwrap();
         assert_eq!(r, [0xAB; 16]);
     }
 
@@ -3614,10 +3396,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_u32(100, 0xDEADBEEF).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(100)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load32_splat(&mem, addr, &memarg)).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(v128_load32_splat(&mem, 100, &memarg).unwrap());
         assert_eq!(r, [0xDEADBEEF; 4]);
     }
 
@@ -3628,10 +3408,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_u32(200, 0x12345678).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(200)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load32_zero(&mem, addr, &memarg)).unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(v128_load32_zero(&mem, 200, &memarg).unwrap());
         assert_eq!(r[0], 0x12345678);
         assert_eq!(r[1], 0);
         assert_eq!(r[2], 0);
@@ -3643,10 +3421,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_u64(300, 0xCAFEBABE_DEADBEEF).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(300)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load64_zero(&mem, addr, &memarg)).unwrap();
-        let r = get_u64x2_lanes(stack.pop_v128().unwrap());
+        let r = get_u64x2_lanes(v128_load64_zero(&mem, 300, &memarg).unwrap());
         assert_eq!(r[0], 0xCAFEBABE_DEADBEEF);
         assert_eq!(r[1], 0);
     }
@@ -3658,10 +3434,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_bytes(0, &[0x01, 0x80, 0xFF, 0x7F, 0, 0, 0, 0]).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(0)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load8x8_s(&mem, addr, &memarg)).unwrap();
-        let r = get_i16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_i16x8_lanes(v128_load8x8_s(&mem, 0, &memarg).unwrap());
         assert_eq!(r[0], 1); // sign-extended
         assert_eq!(r[1], -128); // 0x80 sign-extended
         assert_eq!(r[2], -1); // 0xFF sign-extended
@@ -3673,10 +3447,8 @@ mod tests {
         let mut mem = Memory::new(1, None).unwrap();
         mem.write_bytes(0, &[0x01, 0x80, 0xFF, 0x7F, 0, 0, 0, 0]).unwrap();
 
-        let mut stack = make_stack(vec![Value::I32(0)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack.try_unary(|addr| v128_load8x8_u(&mem, addr, &memarg)).unwrap();
-        let r = get_u16x8_lanes(stack.pop_v128().unwrap());
+        let r = get_u16x8_lanes(v128_load8x8_u(&mem, 0, &memarg).unwrap());
         assert_eq!(r[0], 1);
         assert_eq!(r[1], 128); // zero-extended
         assert_eq!(r[2], 255); // zero-extended
@@ -3691,12 +3463,8 @@ mod tests {
         mem.write_u32(400, 0x11223344).unwrap();
 
         let existing = v128_from_u32s(0xAAAAAAAA, 0xBBBBBBBB, 0xCCCCCCCC, 0xDDDDDDDD);
-        let mut stack = make_stack(vec![Value::I32(400), Value::V128(existing)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack
-            .try_binary(|addr, value| v128_load32_lane(&mem, addr, value, &memarg, 1))
-            .unwrap();
-        let r = get_u32x4_lanes(stack.pop_v128().unwrap());
+        let r = get_u32x4_lanes(v128_load32_lane(&mem, 400, existing, &memarg, 1).unwrap());
         assert_eq!(r[0], 0xAAAAAAAA);
         assert_eq!(r[1], 0x11223344); // replaced from memory
         assert_eq!(r[2], 0xCCCCCCCC);
@@ -3707,11 +3475,8 @@ mod tests {
     fn test_v128_store8_lane() {
         let mut mem = Memory::new(1, None).unwrap();
         let v = v128_from_u8s([0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let mut stack = make_stack(vec![Value::I32(500), Value::V128(v)]);
         let memarg = MemArg { align: 0, offset: 0 };
-        stack
-            .try_binary(|addr, value| v128_store8_lane(&mut mem, addr, value, &memarg, 2))
-            .unwrap();
+        v128_store8_lane(&mut mem, 500, v, &memarg, 2).unwrap();
         assert_eq!(mem.read_u8(500).unwrap(), 0xCC);
     }
 }

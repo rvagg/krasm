@@ -14,7 +14,6 @@ An experimental & educational WebAssembly runtime implementation in Rust that pr
 - **WASI preview1** support: fd_read/write, args, environ, proc_exit, filesystem preopens
 - **AssemblyScript** compatibility (env.abort with UTF-16 string extraction)
 - Disassembler compatible with WABT wasm-objdump format
-- Structured-tree interpreter retained for explicit selection and comparison
 - Linear memory with bounds checking and page-based growth
 - Tables with indirect function calls (call_indirect)
 - Cross-module linking via Store-based architecture
@@ -28,7 +27,6 @@ An experimental & educational WebAssembly runtime implementation in Rust that pr
 krasm run examples/hello.wat
 krasm run module.wasm -- arg1 arg2
 krasm run module.wasm --dir ./data -- arg1
-krasm run module.wasm --engine structured      # select the alternative interpreter
 
 # Compile WAT to binary
 krasm compile examples/hello.wat              # produces examples/hello.wasm
@@ -48,13 +46,7 @@ cargo run --bin krasm -- compile examples/hello.wat
 cargo run --bin krasm -- dump module.wasm -d
 ```
 
-The CLI and library default to the flat bytecode engine. Library callers can
-select `EngineKind::Structured` with `Store::set_engine()` before creating an
-instance; existing instances retain their engine. Start functions use their
-instance's engine, and cross-module calls can bridge both engines.
-
-Instruction budgets count engine operations, not portable WebAssembly fuel.
-The same budget can stop at different points on the two engines.
+Instruction budgets count bytecode operations, not portable WebAssembly fuel.
 
 ## Project Structure
 
@@ -86,8 +78,8 @@ cargo test              # Run all tests
 cargo bench             # Run benchmarks
 ```
 
-Tests and benchmarks run the flat engine. Execution benchmarks go through the
-Store API, with instantiation timed separately.
+Execution benchmarks go through the Store API, with instantiation timed
+separately.
 
 ## Profiling
 

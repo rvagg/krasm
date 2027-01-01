@@ -1,7 +1,7 @@
 # krasm agent guide
 
 krasm is a WebAssembly 2.0 runtime in Rust: binary and text parsers,
-validator, encoder, two interpreters, a WASI preview1 host and a CLI. It is
+validator, encoder, interpreter, a WASI preview1 host and a CLI. It is
 published on crates.io as `krasm`.
 
 This file is for coding agents and the people driving them, including agents
@@ -68,8 +68,7 @@ Store::create_instance(&ValidatedModule)
    --> compiler: structured tree -> flat bytecode, typed against validation
    --> Instance: memories, tables, globals as addresses into Store resources
 Store::invoke_export
-   --> flat executor (default): untagged word stack, handler per op, tail-call dispatch
-   --> structured executor (to be removed): tagged values, rechecks types as it goes
+   --> flat executor: untagged word stack, handler per op, tail-call dispatch
    --> host functions through Caller; imported calls suspend and resume
 ```
 
@@ -95,8 +94,6 @@ The consequences for any change:
   engine and on Wasmi, which shares none of krasm's code; agreement on every
   result, trap and final state is the evidence that the flat engine's trust is
   earned.
-- The structured engine is to be removed, and the test suites run only the
-  flat engine. Don't build on the structured engine or extend it.
 
 ### Modules
 
@@ -122,8 +119,7 @@ src/runtime/
   compiler.rs, compiler/ Structured tree -> flat bytecode; lower.rs is the op table,
                          emit.rs the op sequence with branch fixups and run metering
   bytecode.rs            Op, BrTarget, CompiledFunction; depths and arities in words
-  flat_executor/         Default engine; words.rs is the untagged word model
-  executor.rs            Structured engine, with control.rs, frame.rs, stack.rs
+  flat_executor/         The engine; words.rs is the untagged word model
   ops/                   Pure instruction implementations
   trap.rs                One-byte Trap that operations return
   host.rs                WasmType, IntoHostFunc: typed Rust closures as imports
@@ -168,8 +164,7 @@ long code without any; past an allowance, handlers return to the loop. An op
 that moves `pc` anywhere but to the next op needs the same check.
 
 The instruction budget is charged per run of straight-line ops where control
-lands, not per op. Budgets count engine operations, not portable fuel, so
-the two engines exhaust at different points.
+lands, not per op. Budgets count bytecode operations, not portable fuel.
 
 Imported calls suspend the executor and hand control to the `Store`, which
 performs the call and resumes with the results. The executor keeps its stack
@@ -178,15 +173,14 @@ across the suspension, so host functions can re-enter the store.
 ### Where unsafe lives
 
 `unsafe` is confined to the flat executor (`flat_executor/`), for its word
-stack and one assembly instruction that reads the host's stack pointer, and
-to the structured engine's instruction slice (`executor.rs`). Linear memory
-and tables are fully bounds-checked safe Rust. Every unsafe function states
-its contract under `# Safety`; every unsafe block that does more than
-discharge such a contract carries a `SAFETY:` comment naming the invariant
-it relies on and who upholds it. The flat executor's tests run under Miri
-with both Stacked and Tree Borrows (`./check.sh -m`), always through the
-loop, as Miri can't run assembly. New unsafe outside these files needs a
-reason in the PR and the same evidence.
+stack and one assembly instruction that reads the host's stack pointer.
+Linear memory and tables are fully bounds-checked safe Rust. Every unsafe
+function states its contract under `# Safety`; every unsafe block that does
+more than discharge such a contract carries a `SAFETY:` comment naming the
+invariant it relies on and who upholds it. The flat executor's tests run
+under Miri with both Stacked and Tree Borrows (`./check.sh -m`), always
+through the loop, as Miri can't run assembly. New unsafe outside these files
+needs a reason in the PR and the same evidence.
 
 ## Security
 
@@ -459,7 +453,6 @@ Work to avoid:
 
 - Landing part of a new proposal, or any opcode without execution, the
   encoder, validation and a spec file.
-- Optimising or extending the structured engine.
 - `unsafe` for a small win, or anywhere a bounds check costs nothing
   measurable.
 - Weakening a limit, a bounds check or a validation rule to make a module

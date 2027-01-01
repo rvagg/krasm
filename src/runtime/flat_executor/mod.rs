@@ -136,8 +136,7 @@ pub struct ExecContext<'a> {
     pub functions: &'a [FuncEntry],
     /// Number of imported functions (a prefix of `functions`).
     pub num_imported: usize,
-    /// Per-instance segment state owned by the instance and shared with both
-    /// engines.
+    /// Per-instance segment state, owned by the instance.
     pub(crate) segments: &'a mut SegmentState,
     /// The module's data segments, for memory.init.
     pub(crate) data_segments: &'a [Data],
@@ -362,9 +361,7 @@ unsafe fn suspend_external_call(
 /// Owns the operand stack and call stack so execution can suspend when an
 /// imported function is called: `invoke` returns
 /// `ExecutionOutcome::NeedsExternalCall`, the Store performs the call, and
-/// `resume_with_results` continues from the saved state. This mirrors the
-/// structured `Executor`'s outcome-based dispatch, so the Store can drive
-/// either engine with the same loop.
+/// `resume_with_results` continues from the saved state.
 pub struct FlatExecutor {
     /// Raw 64-bit words, shared by all activations; the compiled code knows
     /// what each one holds.

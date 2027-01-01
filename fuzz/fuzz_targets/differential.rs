@@ -99,7 +99,7 @@ mod budget {
     /// Budget the instance has spent: each op's count times its weight.
     pub fn executed(store: &Store, id: usize) -> u64 {
         let instance = store.get_instance(id).expect("instance exists");
-        let profile = instance.instruction_profile().expect("the flat engine is profiled");
+        let profile = instance.instruction_profile();
         (profile.functions.iter())
             .flat_map(|f| f.ops.iter().zip(f.counts))
             .map(|(op, count)| u64::from(op.weight()) * count)

@@ -57,7 +57,7 @@
 //! where each module can perform computation before/after its external calls.
 
 use super::flat_executor::DEFAULT_MAX_STACK_WORDS;
-use super::{EngineKind, ExecutionOutcome, Instance, Memory, RuntimeError, Table, Value};
+use super::{ExecutionOutcome, Instance, Memory, RuntimeError, Table, Value};
 use crate::parser::ValidatedModule;
 use crate::parser::module::{ExportIndex, ExternalKind, FunctionType, GlobalType, Limits};
 use std::sync::Arc;
@@ -264,10 +264,7 @@ pub struct Store<T = ()> {
     /// Embedder-defined user data, accessible via `Caller<T>` in host functions
     data: T,
 
-    /// Interpreter used by instances created in this store
-    engine: EngineKind,
-
-    /// Most words each new instance's flat-engine stack may grow to
+    /// Most words each new instance's stack may grow to
     max_stack_words: usize,
 }
 
@@ -278,7 +275,6 @@ impl Default for Store<()> {
             instances: Vec::new(),
             resources: Resources::new(),
             data: (),
-            engine: EngineKind::default(),
             max_stack_words: DEFAULT_MAX_STACK_WORDS,
         }
     }
@@ -303,22 +299,13 @@ impl<T> Store<T> {
             instances: Vec::new(),
             resources: Resources::new(),
             data,
-            engine: EngineKind::default(),
             max_stack_words: DEFAULT_MAX_STACK_WORDS,
         }
     }
 
-    /// Select the interpreter for instances created after this call.
-    ///
-    /// Existing instances keep the engine they were created with.
-    pub fn set_engine(&mut self, engine: EngineKind) {
-        self.engine = engine;
-    }
-
-    /// Limit the memory each instance's flat-engine stack may use, in bytes;
-    /// a call that needs more traps with call stack exhaustion. The default
-    /// is 128 MiB. Existing instances keep the limit they were created with,
-    /// and the structured engine ignores it.
+    /// Limit the memory each instance's stack may use, in bytes; a call that
+    /// needs more traps with call stack exhaustion. The default is 128 MiB.
+    /// Existing instances keep the limit they were created with.
     pub fn set_stack_limit(&mut self, bytes: usize) {
         self.max_stack_words = bytes / size_of::<u64>();
     }
@@ -478,7 +465,6 @@ impl<T> Store<T> {
             memory_addresses,
             table_addresses,
             global_addresses,
-            self.engine,
             self.max_stack_words,
         )?;
 
@@ -889,13 +875,13 @@ impl<T> Store<T> {
     ///
     /// This is the recommended way to invoke functions when cross-module calls may occur.
     ///
-    /// `Some(n)` allows up to `n` interpreter operations in this instance;
+    /// `Some(n)` allows up to `n` bytecode operations in this instance;
     /// exceeding it returns `RuntimeError::InstructionBudgetExhausted`.
-    /// Counts are engine-dependent: flat execution includes bytecode labels
-    /// and function ends. It charges each straight-line run of operations
-    /// before starting it, calls included, so a call completes exactly when
-    /// its operations fit, but exhaustion comes early by the operations still
-    /// to run in the current run of each waiting caller.
+    /// Bytecode labels and function ends count as operations. Each
+    /// straight-line run of operations is charged before it starts, calls
+    /// included, so a call completes exactly when its operations fit, but
+    /// exhaustion comes early by the operations still to run in the current
+    /// run of each waiting caller.
     /// Calls and suspension preserve the remaining budget.
     /// Host work and execution in other instances are not charged.
     /// `None` disables the limit; the budget is cleared after execution.

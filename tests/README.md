@@ -23,7 +23,6 @@ cargo test
 
 ### Execution Tests
 
-Every WAST file and WASI scenario runs on the flat engine, the library default.
 WASI filesystem cases own isolated temporary directories so that they can run
 concurrently.
 
