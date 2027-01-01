@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/rvagg/krasm/compare/v0.0.6...v0.0.7) - 2027-01-01
+
+### Fixed
+
+- *(validate)* reject ref.func as an externref and drop stale lookups
+- *(validate)* require ref.func to name a declared function
+- *(validate)* check br_table operands against every label ([#83](https://github.com/rvagg/krasm/pull/83))
+- *(flat)* bound host stack use when handlers don't tail-call
+- *(parser)* reject function code longer than its declared size
+- *(validate)* require constant expressions to end
+
+### Other
+
+- *(bench)* compare against wasmi 2.0.6 ([#87](https://github.com/rvagg/krasm/pull/87))
+- *(runtime)* remove the structured engine ([#86](https://github.com/rvagg/krasm/pull/86))
+- run only the flat engine ([#85](https://github.com/rvagg/krasm/pull/85))
+- *(fuzz)* try each instruction with edge-case operands ([#84](https://github.com/rvagg/krasm/pull/84))
+- *(fuzz)* generate modules with wasm-smith ([#81](https://github.com/rvagg/krasm/pull/81))
+- *(fuzz)* compare memories, tables and globals after each call ([#80](https://github.com/rvagg/krasm/pull/80))
+- *(fuzz)* compare float arithmetic with wasmi
+- *(fuzz)* give wasmi the original module bytes
+- *(fuzz)* compare execution with wasmi
+- *(deps)* bump the github-actions-minor-patch group with 2 updates ([#79](https://github.com/rvagg/krasm/pull/79))
+- *(deps)* bump the github-actions-minor-patch group with 2 updates ([#78](https://github.com/rvagg/krasm/pull/78))
+- *(deps)* bump dtolnay/rust-toolchain from 683b588c487a69d01f6c6ddf40f036ff682cc2c8 to d915a31d3cb64096b97269d1c7dd6373c82e7d31 ([#77](https://github.com/rvagg/krasm/pull/77))
+- *(deps)* bump taiki-e/install-action from 2.90.12 to 2.90.19 in the github-actions-minor-patch group ([#76](https://github.com/rvagg/krasm/pull/76))
+- *(deps)* bump the github-actions-minor-patch group with 3 updates ([#75](https://github.com/rvagg/krasm/pull/75))
+- run depsound from workflow_run ([#74](https://github.com/rvagg/krasm/pull/74))
+- pin binstall 1.26.0 using `with` ([#73](https://github.com/rvagg/krasm/pull/73))
+- *(deps)* bump rstest from 0.28.0 to 0.29.0 ([#72](https://github.com/rvagg/krasm/pull/72))
+- *(deps)* bump the cargo-minor-patch group with 3 updates ([#71](https://github.com/rvagg/krasm/pull/71))
+- *(deps)* bump the github-actions-minor-patch group with 2 updates ([#70](https://github.com/rvagg/krasm/pull/70))
+- *(deps)* bump taiki-e/install-action from 2.90.4 to 2.90.6 in the github-actions-minor-patch group ([#69](https://github.com/rvagg/krasm/pull/69))
+- *(deps)* bump the github-actions-minor-patch group across 1 directory with 2 updates ([#68](https://github.com/rvagg/krasm/pull/68))
+- *(deps)* bump the github-actions-minor-patch group with 2 updates ([#66](https://github.com/rvagg/krasm/pull/66))
+
 ## [0.0.6](https://github.com/rvagg/krasm/compare/v0.0.5...v0.0.6) - 2026-11-02
 
 ### Other
