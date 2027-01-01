@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.8](https://github.com/rvagg/krasm/compare/v0.0.7...v0.0.8) - 2027-01-01
+
+### Fixed
+
+- *(compiler)* compile deeply nested blocks without recursing ([#90](https://github.com/rvagg/krasm/pull/90))
+
+### Other
+
+- *(parser)* keep a module's bytes once, not per instruction ([#88](https://github.com/rvagg/krasm/pull/88))
+
 ## [0.0.7](https://github.com/rvagg/krasm/compare/v0.0.6...v0.0.7) - 2027-01-01
 
 ### Fixed
