@@ -197,7 +197,7 @@ Standing defences, which changes must preserve:
 - Loading never recurses on a module's nesting: function bodies are lists of
   instructions, and the validator and compiler keep their open blocks on the
   heap (`tests/load_tests.rs`). Their work grows with the size of the code. The
-  text parser does recurse on parentheses.
+  text parser does recurse, on parentheses and on blocks.
 - Linear memory bounds-checks every access and validates growth against the
   maximum. Tables likewise.
 - Execution is bounded three ways: an optional instruction budget per
@@ -221,8 +221,9 @@ Known gaps, each a welcome contribution:
 
 - `resolve_path` canonicalises then opens, a time-of-check gap. Closing it
   means opening relative to the preopen's descriptor (`openat`).
-- The text parser recurses once per nested parenthesis, so deeply nested WAT
-  can overflow the host's stack. It needs a nesting limit.
+- The text parser recurses on each nested parenthesis, and on each nested
+  `block`, `loop` or `if` written without them (`block block end end`), so
+  deeply nested WAT can overflow the host's stack. Both need a nesting limit.
 - `path_open` always follows symlinks; the spec says the final component
   should not when `LOOKUP_SYMLINK_FOLLOW` is absent.
 

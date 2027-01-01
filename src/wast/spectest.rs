@@ -4,6 +4,7 @@
 //! tests expect: no-op print functions, globals initialised to 666, a memory
 //! (1 page min, 2 max), and a funcref table (10 min, 20 max).
 
+use crate::parser::instruction::{ByteRange, Instruction, InstructionKind};
 use crate::parser::module::{
     Export, ExportIndex, Function, FunctionBody, FunctionType, Global, GlobalType, Limits, Locals, Memory, Module,
     RefType, SectionPosition, TableType, ValueType,
@@ -100,7 +101,10 @@ fn add_func(m: &mut Module, name: &str, parameters: Vec<ValueType>, return_types
     m.functions.functions.push(Function { ftype_index: typeidx });
     m.code.code.push(FunctionBody {
         locals: Locals::new(vec![]),
-        instructions: vec![],
+        instructions: vec![Instruction {
+            kind: InstructionKind::End,
+            position: ByteRange { offset: 0, length: 0 },
+        }],
         position: SectionPosition { start: 0, end: 0 },
     });
     let funcidx = (m.functions.functions.len() - 1) as u32;
@@ -123,4 +127,21 @@ fn add_global(m: &mut Module, name: &str, value_type: ValueType) {
         index: ExportIndex::Global(idx),
         name: name.to_string(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::ValidatedModule;
+
+    #[test]
+    fn functions_are_valid() {
+        let spectest = create_spectest_module();
+        let mut functions = Module::new("functions");
+        functions.types = spectest.types;
+        functions.functions = spectest.functions;
+        functions.code = spectest.code;
+        assert_eq!(functions.code.code.len(), 7);
+        ValidatedModule::new(functions).unwrap();
+    }
 }
