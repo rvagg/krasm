@@ -5,12 +5,12 @@
 //! - `dump` -- display module structure (header, details, disassembly)
 //! - `compile` -- compile WAT text format to `.wasm` binary
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use krasm::parser;
 #[cfg(feature = "instruction-profile")]
 use krasm::runtime::profile::{ProfileOutcome, RunProfile};
 use krasm::wasi::{WasiContext, create_wasi_instance};
-use krasm::{EngineKind, Store, ValidatedModule};
+use krasm::{Store, ValidatedModule};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{stderr, stdin, stdout};
@@ -37,11 +37,7 @@ enum Commands {
         #[arg(long = "dir", value_name = "PATH")]
         dirs: Vec<String>,
 
-        /// Interpreter engine
-        #[arg(long, value_enum, default_value_t = EngineArg::Flat)]
-        engine: EngineArg,
-
-        /// Write flat instruction counts as JSON (not timing data)
+        /// Write instruction counts as JSON (not timing data)
         #[cfg(feature = "instruction-profile")]
         #[arg(long, value_name = "PATH")]
         instruction_profile: Option<std::path::PathBuf>,
@@ -96,14 +92,12 @@ fn main() -> ExitCode {
         Commands::Run {
             file,
             dirs,
-            engine,
             args,
             #[cfg(feature = "instruction-profile")]
             instruction_profile,
         } => run_wasi_module(
             &file,
             dirs,
-            engine,
             args,
             #[cfg(feature = "instruction-profile")]
             instruction_profile,
@@ -177,44 +171,21 @@ fn compile_module(file: &str, output: Option<String>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// CLI-facing engine choice, mapped onto [`EngineKind`].
-#[derive(Clone, Copy, ValueEnum)]
-enum EngineArg {
-    Structured,
-    Flat,
-}
-
-impl From<EngineArg> for EngineKind {
-    fn from(arg: EngineArg) -> Self {
-        match arg {
-            EngineArg::Structured => EngineKind::Structured,
-            EngineArg::Flat => EngineKind::Flat,
-        }
-    }
-}
-
 fn run_wasi_module(
     file: &str,
     dirs: Vec<String>,
-    engine: EngineArg,
     module_args: Vec<String>,
     #[cfg(feature = "instruction-profile")] instruction_profile: Option<std::path::PathBuf>,
 ) -> ExitCode {
     #[cfg(feature = "instruction-profile")]
     let mut profile_output = match instruction_profile {
-        Some(path) => {
-            if matches!(engine, EngineArg::Structured) {
-                eprintln!("Error: instruction profiles require the flat engine");
+        Some(path) => match fs::File::create_new(&path) {
+            Ok(file) => Some(std::io::BufWriter::new(file)),
+            Err(error) => {
+                eprintln!("Error creating {}: {error}", path.display());
                 return ExitCode::FAILURE;
             }
-            match fs::File::create_new(&path) {
-                Ok(file) => Some(std::io::BufWriter::new(file)),
-                Err(error) => {
-                    eprintln!("Error creating {}: {error}", path.display());
-                    return ExitCode::FAILURE;
-                }
-            }
-        }
+        },
         None => None,
     };
     let module = match load_module(file) {
@@ -247,7 +218,6 @@ fn run_wasi_module(
     let ctx = Arc::new(builder.build());
 
     let mut store = Store::new();
-    store.set_engine(engine.into());
     let instance_id = match create_wasi_instance(&mut store, &module, ctx.clone(), true) {
         Ok(id) => id,
         Err(e) => {
@@ -273,8 +243,8 @@ fn run_wasi_module(
     if let Some(output) = profile_output.as_mut() {
         let profile = store
             .get_instance(instance_id)
-            .and_then(|instance| instance.instruction_profile())
-            .expect("flat instance has instruction counters");
+            .expect("the instance was just created")
+            .instruction_profile();
         let report = RunProfile {
             module: file,
             instance_id,

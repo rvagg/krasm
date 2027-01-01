@@ -187,11 +187,6 @@ fn lookup_global_type(module: &Module, global_idx: u32) -> Result<&crate::parser
     }
 }
 
-/// Check if a global is mutable (handles both imported and module-defined globals)
-pub fn is_global_mutable(module: &Module, global_idx: u32) -> Result<bool, RuntimeError> {
-    Ok(lookup_global_type(module, global_idx)?.mutable)
-}
-
 /// Get the value type of a global (handles both imported and module-defined globals)
 pub fn global_value_type(module: &Module, global_idx: u32) -> Result<ValueType, RuntimeError> {
     Ok(lookup_global_type(module, global_idx)?.value_type)

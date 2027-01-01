@@ -27,7 +27,7 @@ fn loops_and_cold_branches_have_exact_counts() {
         store.invoke_export(id, "run", vec![Value::I32(3)], None).unwrap(),
         vec![Value::I32(7)]
     );
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     let function = &profile.functions[0];
     let count = |predicate: fn(&Op) -> bool| -> u64 {
         function
@@ -68,7 +68,7 @@ fn recursion_host_resumes_and_repeated_invocations_accumulate() {
             vec![Value::I32(3)]
         );
     }
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     let function = &profile.functions[0];
     assert_eq!(function.function_index, 1);
     let calls: Vec<_> = function
@@ -101,13 +101,13 @@ fn trap_and_budget_stop_counts_without_erasing_history() {
     );
     assert!(store.invoke_export(id, "run", vec![Value::I32(0)], None).is_err());
     assert_eq!(
-        store.get_instance(id).unwrap().instruction_profile().unwrap().functions[0].counts,
+        store.get_instance(id).unwrap().instruction_profile().functions[0].counts,
         &[1, 1, 1, 0, 0, 0]
     );
     // The function is one run of six ops: a budget of five starts none of them.
     assert!(store.invoke_export(id, "run", vec![Value::I32(2)], Some(5)).is_err());
     assert_eq!(
-        store.get_instance(id).unwrap().instruction_profile().unwrap().functions[0].counts,
+        store.get_instance(id).unwrap().instruction_profile().functions[0].counts,
         &[1, 1, 1, 0, 0, 0]
     );
     assert_eq!(
@@ -115,7 +115,7 @@ fn trap_and_budget_stop_counts_without_erasing_history() {
         vec![Value::I32(6)]
     );
     assert_eq!(
-        store.get_instance(id).unwrap().instruction_profile().unwrap().functions[0].counts,
+        store.get_instance(id).unwrap().instruction_profile().functions[0].counts,
         &[2, 2, 2, 1, 1, 1]
     );
 }
@@ -145,9 +145,9 @@ fn start_and_cross_module_calls_belong_to_their_instances() {
         store.invoke_export(caller, "run", vec![], None).unwrap(),
         vec![Value::I32(42)]
     );
-    let a = store.get_instance(callee).unwrap().instruction_profile().unwrap();
+    let a = store.get_instance(callee).unwrap().instruction_profile();
     assert_eq!(a.functions[0].counts, &[2, 2]);
-    let b = store.get_instance(caller).unwrap().instruction_profile().unwrap();
+    let b = store.get_instance(caller).unwrap().instruction_profile();
     assert!(b.functions[0].is_start);
     assert_eq!(b.functions[0].function_index, 1);
     assert_eq!(b.functions[0].counts, &[1, 1, 1]);
@@ -165,7 +165,7 @@ fn profile_preserves_float_bits_and_memory_immediates() {
         i32.const 0 i32.load offset=12 align=2 drop))"#,
         None,
     );
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     let json = serde_json::to_value(&profile).unwrap();
     let ops = json["functions"][0]["ops"].as_array().unwrap();
     assert_eq!(ops[0]["immediates"], 0x7f812345u32);
@@ -185,7 +185,7 @@ fn ops_record_whether_they_exit_their_weight_and_targets() {
         (loop (br_if 0 (local.get 0)))))"#,
         None,
     );
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     let json = serde_json::to_value(&profile).unwrap();
     let ops = json["functions"][0]["ops"].as_array().unwrap();
     let properties = |pc: usize| {
@@ -207,7 +207,7 @@ fn ops_record_whether_they_exit_their_weight_and_targets() {
 
 /// Budget the instance has spent so far: each op's count times its weight.
 fn executed(store: &Store, id: usize) -> u64 {
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     (profile.functions.iter())
         .flat_map(|f| f.ops.iter().zip(f.counts))
         .map(|(op, count)| u64::from(op.weight()) * count)
@@ -340,7 +340,7 @@ fn run_costs_are_not_serialised() {
       (block (br_if 0 (local.get 0)) (br_table 0 0 (local.get 0)))))"#,
         None,
     );
-    let profile = store.get_instance(id).unwrap().instruction_profile().unwrap();
+    let profile = store.get_instance(id).unwrap().instruction_profile();
     let json = serde_json::to_value(&profile).unwrap();
     let ops = json["functions"][0]["ops"].as_array().unwrap();
     assert_eq!(

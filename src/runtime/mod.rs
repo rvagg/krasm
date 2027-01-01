@@ -9,10 +9,7 @@ pub mod bytecode;
 #[cfg(not(feature = "instruction-profile"))]
 pub(crate) mod bytecode;
 pub(crate) mod compiler;
-pub(crate) mod control;
-pub(crate) mod executor;
 pub(crate) mod flat_executor;
-pub(crate) mod frame;
 pub mod host;
 pub mod imports;
 pub(crate) mod instance;
@@ -20,7 +17,6 @@ pub mod memory;
 pub(crate) mod ops;
 #[cfg(feature = "instruction-profile")]
 pub mod profile;
-pub(crate) mod stack;
 pub mod store;
 pub mod table;
 pub(crate) mod test_utils;
@@ -38,19 +34,6 @@ pub use trap::Trap;
 pub use value::Value;
 
 use crate::parser::module::{FunctionType, ValueType};
-
-/// Which interpreter drives a module instance's execution.
-///
-/// Selected per Store via [`Store::set_engine`]; instances capture the
-/// engine at creation time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EngineKind {
-    /// Structured-tree interpreter.
-    Structured,
-    /// Flat bytecode interpreter with pre-resolved branches, the default.
-    #[default]
-    Flat,
-}
 
 /// Outcome of executing a function — either complete or needs an external call
 #[derive(Debug)]
@@ -100,8 +83,6 @@ pub(crate) fn check_values(values: &[Value], types: &[ValueType], what: &str) ->
 /// type mismatches, missing imports/exports, and resource exhaustion.
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
-    #[error("stack underflow")]
-    StackUnderflow,
     #[error("type mismatch: expected {expected}, got {actual}")]
     TypeMismatch { expected: String, actual: String },
     #[error("unknown import: {0}")]
@@ -112,16 +93,10 @@ pub enum RuntimeError {
     IncompatibleImportType(String),
     #[error("function index out of bounds: {0}")]
     FunctionIndexOutOfBounds(u32),
-    #[error("unimplemented instruction: {0}")]
-    UnimplementedInstruction(String),
     #[error("invalid function type")]
     InvalidFunctionType,
-    #[error("local variable index out of bounds: {0}")]
-    LocalIndexOutOfBounds(u32),
     #[error("global variable index out of bounds: {0}")]
     GlobalIndexOutOfBounds(u32),
-    #[error("invalid label: {0}")]
-    InvalidLabel(u32),
     #[error("memory error: {0}")]
     MemoryError(String),
     #[error("integer divide by zero")]

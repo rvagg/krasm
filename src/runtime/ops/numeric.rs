@@ -2,49 +2,12 @@
 //!
 //! This module implements numeric instructions as defined in the WebAssembly specification:
 //! - Section 4.4.1: Numeric Instructions
-//! - Section 4.4.1.1: Constants (t.const)
 //! - Section 4.4.1.2: Unary operations (t.unop)
 //! - Section 4.4.1.3: Binary operations (t.binop)
 //! - Section 4.4.1.4: Test operations (t.testop)
 //! - Section 4.4.1.5: Comparison operations (t.relop)
 
-use super::{RuntimeError, Stack, Trap, Value};
-
-// ============================================================================
-// Numeric Constants (Section 4.4.1.1)
-// ============================================================================
-
-/// i32.const
-/// From the spec (4.4.1.1):
-/// Push the value i32.const c to the stack.
-pub fn i32_const(stack: &mut Stack, value: i32) -> Result<(), RuntimeError> {
-    stack.push(Value::I32(value));
-    Ok(())
-}
-
-/// i64.const
-/// From the spec (4.4.1.1):
-/// Push the value i64.const c to the stack.
-pub fn i64_const(stack: &mut Stack, value: i64) -> Result<(), RuntimeError> {
-    stack.push(Value::I64(value));
-    Ok(())
-}
-
-/// f32.const
-/// From the spec (4.4.1.1):
-/// Push the value f32.const c to the stack.
-pub fn f32_const(stack: &mut Stack, value: f32) -> Result<(), RuntimeError> {
-    stack.push(Value::F32(value));
-    Ok(())
-}
-
-/// f64.const
-/// From the spec (4.4.1.1):
-/// Push the value f64.const c to the stack.
-pub fn f64_const(stack: &mut Stack, value: f64) -> Result<(), RuntimeError> {
-    stack.push(Value::F64(value));
-    Ok(())
-}
+use super::Trap;
 
 // ============================================================================
 // Integer Binary Operations (Section 4.4.1.3)

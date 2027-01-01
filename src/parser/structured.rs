@@ -272,18 +272,6 @@ fn format_instruction(inst: &StructuredInstruction, indent: usize) -> String {
     }
 }
 
-/// Result of executing a block
-#[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)]
-pub enum BlockEnd {
-    /// Normal completion - continue to next instruction
-    Normal,
-    /// Branch to label at given depth
-    Branch(u32),
-    /// Return from function
-    Return,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
