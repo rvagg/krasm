@@ -24,7 +24,7 @@ pub struct StructuredFunction {
 impl StructuredFunction {
     /// Flatten the structured representation back into a linear sequence of instructions.
     /// This reconstructs the original instruction sequence from the tree structure,
-    /// preserving all position and byte information.
+    /// preserving every position.
     pub fn flatten(&self) -> Vec<Instruction> {
         let mut result = Vec::new();
         for inst in &self.body {
@@ -48,9 +48,7 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
             block_type,
             body,
             position,
-            original_bytes,
             end_position,
-            end_bytes,
         } => {
             // Reconstruct the block instruction
             output.push(Instruction {
@@ -58,7 +56,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
                     block_type: *block_type,
                 },
                 position: *position,
-                original_bytes: original_bytes.clone(),
             });
 
             // Flatten the body
@@ -70,16 +67,13 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
             output.push(Instruction {
                 kind: InstructionKind::End,
                 position: *end_position,
-                original_bytes: end_bytes.clone(),
             });
         }
         StructuredInstruction::Loop {
             block_type,
             body,
             position,
-            original_bytes,
             end_position,
-            end_bytes,
         } => {
             // Reconstruct the loop instruction
             output.push(Instruction {
@@ -87,7 +81,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
                     block_type: *block_type,
                 },
                 position: *position,
-                original_bytes: original_bytes.clone(),
             });
 
             // Flatten the body
@@ -99,7 +92,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
             output.push(Instruction {
                 kind: InstructionKind::End,
                 position: *end_position,
-                original_bytes: end_bytes.clone(),
             });
         }
         StructuredInstruction::If {
@@ -107,11 +99,8 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
             then_branch,
             else_branch,
             position,
-            original_bytes,
             else_position,
-            else_bytes,
             end_position,
-            end_bytes,
         } => {
             // Reconstruct the if instruction
             output.push(Instruction {
@@ -119,7 +108,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
                     block_type: *block_type,
                 },
                 position: *position,
-                original_bytes: original_bytes.clone(),
             });
 
             // Flatten the then branch
@@ -132,7 +120,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
                 output.push(Instruction {
                     kind: InstructionKind::Else,
                     position: else_position.unwrap_or(super::instruction::ByteRange { offset: 0, length: 0 }),
-                    original_bytes: else_bytes.clone().unwrap_or_default(),
                 });
 
                 // Flatten the else branch
@@ -145,7 +132,6 @@ fn flatten_instruction(inst: &StructuredInstruction, output: &mut Vec<Instructio
             output.push(Instruction {
                 kind: InstructionKind::End,
                 position: *end_position,
-                original_bytes: end_bytes.clone(),
             });
         }
     }
@@ -165,12 +151,10 @@ pub enum StructuredInstruction {
         block_type: BlockType,
         /// Instructions inside the block
         body: Vec<StructuredInstruction>,
-        /// Position and bytes of the original block instruction
+        /// Position of the original block instruction
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
-        /// Position and bytes of the matching end instruction
+        /// Position of the matching end instruction
         end_position: super::instruction::ByteRange,
-        end_bytes: Vec<u8>,
     },
 
     /// Loop with pre-extracted body
@@ -180,12 +164,10 @@ pub enum StructuredInstruction {
         block_type: BlockType,
         /// Instructions inside the loop
         body: Vec<StructuredInstruction>,
-        /// Position and bytes of the original loop instruction
+        /// Position of the original loop instruction
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
-        /// Position and bytes of the matching end instruction
+        /// Position of the matching end instruction
         end_position: super::instruction::ByteRange,
-        end_bytes: Vec<u8>,
     },
 
     /// If with pre-extracted branches
@@ -196,15 +178,12 @@ pub enum StructuredInstruction {
         then_branch: Vec<StructuredInstruction>,
         /// Optional else branch
         else_branch: Option<Vec<StructuredInstruction>>,
-        /// Position and bytes of the original if instruction
+        /// Position of the original if instruction
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
-        /// Optional position and bytes of else instruction
+        /// Optional position of the else instruction
         else_position: Option<super::instruction::ByteRange>,
-        else_bytes: Option<Vec<u8>>,
-        /// Position and bytes of the matching end instruction
+        /// Position of the matching end instruction
         end_position: super::instruction::ByteRange,
-        end_bytes: Vec<u8>,
     },
 }
 
@@ -281,7 +260,6 @@ mod tests {
         Instruction {
             kind,
             position: ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
         }
     }
 
@@ -300,9 +278,7 @@ mod tests {
                 InstructionKind::I32Const { value: 42 },
             ))],
             position: ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
             end_position: ByteRange { offset: 1, length: 1 },
-            end_bytes: vec![],
         };
         let formatted = format!("{}", inst);
         assert!(formatted.contains("block"));
@@ -318,14 +294,10 @@ mod tests {
                 block_type: BlockType::Empty,
                 body: vec![StructuredInstruction::Plain(make_instruction(InstructionKind::Nop))],
                 position: ByteRange { offset: 1, length: 1 },
-                original_bytes: vec![],
                 end_position: ByteRange { offset: 2, length: 1 },
-                end_bytes: vec![],
             }],
             position: ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
             end_position: ByteRange { offset: 3, length: 1 },
-            end_bytes: vec![],
         };
         let formatted = format!("{}", inst);
         assert!(formatted.contains("block"));
@@ -361,9 +333,7 @@ mod tests {
                     InstructionKind::I32Const { value: 1 },
                 ))],
                 position: ByteRange { offset: 0, length: 1 },
-                original_bytes: vec![0x02],
                 end_position: ByteRange { offset: 2, length: 1 },
-                end_bytes: vec![0x0b],
             }],
             local_count: 0,
             return_types: vec![],
@@ -376,8 +346,8 @@ mod tests {
         assert!(matches!(flattened[1].kind, InstructionKind::I32Const { value: 1 }));
         assert!(matches!(flattened[2].kind, InstructionKind::End));
         assert!(matches!(flattened[3].kind, InstructionKind::End));
-        assert_eq!(flattened[0].original_bytes, vec![0x02]);
-        assert_eq!(flattened[2].original_bytes, vec![0x0b]);
+        assert_eq!(flattened[0].position, ByteRange { offset: 0, length: 1 });
+        assert_eq!(flattened[2].position, ByteRange { offset: 2, length: 1 });
     }
 
     #[test]
@@ -392,11 +362,8 @@ mod tests {
                     InstructionKind::I32Const { value: 2 },
                 ))]),
                 position: ByteRange { offset: 0, length: 1 },
-                original_bytes: vec![0x04],
                 else_position: Some(ByteRange { offset: 2, length: 1 }),
-                else_bytes: Some(vec![0x05]),
                 end_position: ByteRange { offset: 4, length: 1 },
-                end_bytes: vec![0x0b],
             }],
             local_count: 0,
             return_types: vec![],
@@ -422,14 +389,10 @@ mod tests {
                     block_type: BlockType::Empty,
                     body: vec![StructuredInstruction::Plain(make_instruction(InstructionKind::Nop))],
                     position: ByteRange { offset: 1, length: 1 },
-                    original_bytes: vec![],
                     end_position: ByteRange { offset: 3, length: 1 },
-                    end_bytes: vec![],
                 }],
                 position: ByteRange { offset: 0, length: 1 },
-                original_bytes: vec![],
                 end_position: ByteRange { offset: 4, length: 1 },
-                end_bytes: vec![],
             }],
             local_count: 0,
             return_types: vec![],

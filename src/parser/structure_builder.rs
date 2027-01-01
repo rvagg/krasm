@@ -30,21 +30,18 @@ enum BlockContext {
         block_type: BlockType,
         instructions: Vec<StructuredInstruction>,
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
     },
     /// Building a loop
     Loop {
         block_type: BlockType,
         instructions: Vec<StructuredInstruction>,
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
     },
     /// Building the then branch of an if
     IfThen {
         block_type: BlockType,
         then_instructions: Vec<StructuredInstruction>,
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
     },
     /// Building the else branch of an if
     IfElse {
@@ -52,9 +49,7 @@ enum BlockContext {
         then_instructions: Vec<StructuredInstruction>,
         else_instructions: Vec<StructuredInstruction>,
         position: super::instruction::ByteRange,
-        original_bytes: Vec<u8>,
         else_position: super::instruction::ByteRange,
-        else_bytes: Vec<u8>,
     },
     /// Top-level function body
     Function { instructions: Vec<StructuredInstruction> },
@@ -91,7 +86,7 @@ impl StructureBuilder {
     /// Processes all instructions at once to build the structured representation.
     #[allow(dead_code)]
     pub fn build_function(
-        instructions: &[Instruction],
+        instructions: Vec<Instruction>,
         local_count: usize,
         return_types: Vec<ValueType>,
     ) -> Result<StructuredFunction, io::Error> {
@@ -105,35 +100,32 @@ impl StructureBuilder {
     }
 
     /// Process a single instruction
-    pub fn process_instruction(&mut self, instruction: &Instruction) -> Result<(), io::Error> {
-        match &instruction.kind {
+    pub fn process_instruction(&mut self, instruction: Instruction) -> Result<(), io::Error> {
+        match instruction.kind {
             InstructionKind::Block { block_type } => {
                 // Start a new block context
                 self.block_stack.push(BlockContext::Block {
-                    block_type: *block_type,
+                    block_type,
                     instructions: Vec::new(),
                     position: instruction.position,
-                    original_bytes: instruction.original_bytes.clone(),
                 });
             }
 
             InstructionKind::Loop { block_type } => {
                 // Start a new loop context
                 self.block_stack.push(BlockContext::Loop {
-                    block_type: *block_type,
+                    block_type,
                     instructions: Vec::new(),
                     position: instruction.position,
-                    original_bytes: instruction.original_bytes.clone(),
                 });
             }
 
             InstructionKind::If { block_type } => {
                 // Start a new if context (then branch)
                 self.block_stack.push(BlockContext::IfThen {
-                    block_type: *block_type,
+                    block_type,
                     then_instructions: Vec::new(),
                     position: instruction.position,
-                    original_bytes: instruction.original_bytes.clone(),
                 });
             }
 
@@ -144,16 +136,13 @@ impl StructureBuilder {
                         block_type,
                         then_instructions,
                         position,
-                        original_bytes,
                     }) => {
                         self.block_stack.push(BlockContext::IfElse {
                             block_type,
                             then_instructions,
                             else_instructions: Vec::new(),
                             position,
-                            original_bytes,
                             else_position: instruction.position,
-                            else_bytes: instruction.original_bytes.clone(),
                         });
                     }
                     _ => {
@@ -169,45 +158,35 @@ impl StructureBuilder {
                         block_type,
                         instructions,
                         position,
-                        original_bytes,
                     }) => StructuredInstruction::Block {
                         block_type,
                         body: instructions,
                         position,
-                        original_bytes,
                         end_position: instruction.position,
-                        end_bytes: instruction.original_bytes.clone(),
                     },
 
                     Some(BlockContext::Loop {
                         block_type,
                         instructions,
                         position,
-                        original_bytes,
                     }) => StructuredInstruction::Loop {
                         block_type,
                         body: instructions,
                         position,
-                        original_bytes,
                         end_position: instruction.position,
-                        end_bytes: instruction.original_bytes.clone(),
                     },
 
                     Some(BlockContext::IfThen {
                         block_type,
                         then_instructions,
                         position,
-                        original_bytes,
                     }) => StructuredInstruction::If {
                         block_type,
                         then_branch: then_instructions,
                         else_branch: None,
                         position,
-                        original_bytes,
                         else_position: None,
-                        else_bytes: None,
                         end_position: instruction.position,
-                        end_bytes: instruction.original_bytes.clone(),
                     },
 
                     Some(BlockContext::IfElse {
@@ -215,24 +194,19 @@ impl StructureBuilder {
                         then_instructions,
                         else_instructions,
                         position,
-                        original_bytes,
                         else_position,
-                        else_bytes,
                     }) => StructuredInstruction::If {
                         block_type,
                         then_branch: then_instructions,
                         else_branch: Some(else_instructions),
                         position,
-                        original_bytes,
                         else_position: Some(else_position),
-                        else_bytes: Some(else_bytes),
                         end_position: instruction.position,
-                        end_bytes: instruction.original_bytes.clone(),
                     },
 
                     Some(BlockContext::Function { instructions }) => {
                         // End of function - store the end instruction and push back
-                        self.end_instruction = Some(instruction.clone());
+                        self.end_instruction = Some(instruction);
                         self.block_stack.push(BlockContext::Function { instructions });
                         return Ok(());
                     }
@@ -251,7 +225,7 @@ impl StructureBuilder {
 
             _ => {
                 // Regular instruction - add to current context
-                self.add_to_current(StructuredInstruction::Plain(instruction.clone()))?;
+                self.add_to_current(StructuredInstruction::Plain(instruction))?;
             }
         }
 
@@ -308,7 +282,6 @@ mod tests {
         Instruction {
             kind,
             position: super::super::instruction::ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
         }
     }
 
@@ -317,15 +290,15 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 42 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 42 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -343,21 +316,21 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 1 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 1 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Else))
+            .process_instruction(make_instruction(InstructionKind::Else))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 2 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 2 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -381,18 +354,18 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::Loop {
+            .process_instruction(make_instruction(InstructionKind::Loop {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 1 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 1 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Br { label_idx: 0 }))
+            .process_instruction(make_instruction(InstructionKind::Br { label_idx: 0 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -411,30 +384,30 @@ mod tests {
 
         // Outer block
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
 
         // Inner block
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Value(ValueType::I32),
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 42 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 42 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         // Back in outer block
         builder
-            .process_instruction(&make_instruction(InstructionKind::Drop))
+            .process_instruction(make_instruction(InstructionKind::Drop))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -463,15 +436,15 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 1 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 1 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -495,31 +468,31 @@ mod tests {
 
         // Block containing loop containing if
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Loop {
+            .process_instruction(make_instruction(InstructionKind::Loop {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Nop))
+            .process_instruction(make_instruction(InstructionKind::Nop))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end if
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end loop
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end block
 
         let func = builder.finalise().unwrap();
@@ -562,10 +535,10 @@ mod tests {
         let mut builder = StructureBuilder::new(3, return_types.clone());
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::LocalGet { local_idx: 0 }))
+            .process_instruction(make_instruction(InstructionKind::LocalGet { local_idx: 0 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::LocalGet { local_idx: 1 }))
+            .process_instruction(make_instruction(InstructionKind::LocalGet { local_idx: 1 }))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -579,7 +552,7 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
@@ -587,15 +560,15 @@ mod tests {
         // Add multiple instructions
         for i in 0..5 {
             builder
-                .process_instruction(&make_instruction(InstructionKind::I32Const { value: i }))
+                .process_instruction(make_instruction(InstructionKind::I32Const { value: i }))
                 .unwrap();
             builder
-                .process_instruction(&make_instruction(InstructionKind::Drop))
+                .process_instruction(make_instruction(InstructionKind::Drop))
                 .unwrap();
         }
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();
@@ -611,7 +584,7 @@ mod tests {
     fn test_error_else_without_if() {
         let mut builder = StructureBuilder::new(0, vec![]);
 
-        let result = builder.process_instruction(&make_instruction(InstructionKind::Else));
+        let result = builder.process_instruction(make_instruction(InstructionKind::Else));
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("unexpected else"));
     }
@@ -621,11 +594,11 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 42 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 42 }))
             .unwrap();
 
         // This should complete the function, not error
-        let result = builder.process_instruction(&make_instruction(InstructionKind::End));
+        let result = builder.process_instruction(make_instruction(InstructionKind::End));
         assert!(result.is_ok());
 
         // The function is now complete, we can finalise it
@@ -639,7 +612,7 @@ mod tests {
 
         // End without any context should error
         builder.block_stack.clear(); // Remove function context
-        let result = builder.process_instruction(&make_instruction(InstructionKind::End));
+        let result = builder.process_instruction(make_instruction(InstructionKind::End));
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("unexpected end"));
     }
@@ -649,12 +622,12 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 42 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 42 }))
             .unwrap();
         // Missing End
 
@@ -668,12 +641,12 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Nop))
+            .process_instruction(make_instruction(InstructionKind::Nop))
             .unwrap();
         // Missing End
 
@@ -688,44 +661,44 @@ mod tests {
 
         // if (cond) { loop { if (cond2) { break } } } else { nop }
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
 
         // Then branch with loop
         builder
-            .process_instruction(&make_instruction(InstructionKind::Loop {
+            .process_instruction(make_instruction(InstructionKind::Loop {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::If {
+            .process_instruction(make_instruction(InstructionKind::If {
                 block_type: BlockType::Empty,
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Br { label_idx: 1 }))
+            .process_instruction(make_instruction(InstructionKind::Br { label_idx: 1 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end inner if
         builder
-            .process_instruction(&make_instruction(InstructionKind::Br { label_idx: 0 }))
+            .process_instruction(make_instruction(InstructionKind::Br { label_idx: 0 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end loop
 
         // Else branch
         builder
-            .process_instruction(&make_instruction(InstructionKind::Else))
+            .process_instruction(make_instruction(InstructionKind::Else))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::Nop))
+            .process_instruction(make_instruction(InstructionKind::Nop))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap(); // end if
 
         let func = builder.finalise().unwrap();
@@ -758,18 +731,18 @@ mod tests {
         let mut builder = StructureBuilder::new(0, vec![]);
 
         builder
-            .process_instruction(&make_instruction(InstructionKind::Block {
+            .process_instruction(make_instruction(InstructionKind::Block {
                 block_type: BlockType::FuncType(0),
             }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I32Const { value: 1 }))
+            .process_instruction(make_instruction(InstructionKind::I32Const { value: 1 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::I64Const { value: 2 }))
+            .process_instruction(make_instruction(InstructionKind::I64Const { value: 2 }))
             .unwrap();
         builder
-            .process_instruction(&make_instruction(InstructionKind::End))
+            .process_instruction(make_instruction(InstructionKind::End))
             .unwrap();
 
         let func = builder.finalise().unwrap();

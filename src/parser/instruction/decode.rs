@@ -972,10 +972,8 @@ impl<'a> Iterator for InstructionIterator<'a> {
             }
         };
 
-        // Handle special prefix opcodes that need byte preservation
-        let (kind, original_bytes) = match opcode {
+        let kind = match opcode {
             0xFC => {
-                let decode_start_pos = pos; // Start from the 0xFC byte
                 let subopcode = match self.reader.read_vu32() {
                     Ok(result) => result,
                     Err(e) => {
@@ -984,11 +982,7 @@ impl<'a> Iterator for InstructionIterator<'a> {
                     }
                 };
                 match decode_0xfc(subopcode, self.reader) {
-                    Ok(kind) => {
-                        let decode_end_pos = self.reader.pos();
-                        let original = self.reader.bytes[decode_start_pos..decode_end_pos].to_vec();
-                        (kind, original)
-                    }
+                    Ok(kind) => kind,
                     Err(e) => {
                         self.ended = true;
                         return Some(Err(e));
@@ -996,7 +990,6 @@ impl<'a> Iterator for InstructionIterator<'a> {
                 }
             }
             0xFD => {
-                let decode_start_pos = pos; // Start from the 0xFD byte
                 let subopcode = match self.reader.read_vu32() {
                     Ok(result) => result,
                     Err(e) => {
@@ -1005,11 +998,7 @@ impl<'a> Iterator for InstructionIterator<'a> {
                     }
                 };
                 match decode_0xfd(subopcode, self.reader) {
-                    Ok(kind) => {
-                        let decode_end_pos = self.reader.pos();
-                        let original = self.reader.bytes[decode_start_pos..decode_end_pos].to_vec();
-                        (kind, original)
-                    }
+                    Ok(kind) => kind,
                     Err(e) => {
                         self.ended = true;
                         return Some(Err(e));
@@ -1032,8 +1021,7 @@ impl<'a> Iterator for InstructionIterator<'a> {
                         "zero byte expected",
                     ))));
                 }
-                let original = vec![0x3F, reserved];
-                (InstructionKind::MemorySize, original)
+                InstructionKind::MemorySize
             }
             0x40 => {
                 // memory.grow with reserved byte
@@ -1051,26 +1039,19 @@ impl<'a> Iterator for InstructionIterator<'a> {
                         "zero byte expected",
                     ))));
                 }
-                let original = vec![0x40, reserved];
-                (InstructionKind::MemoryGrow, original)
+                InstructionKind::MemoryGrow
             }
             _ => {
-                // Reset position and decode normally, capturing all bytes
-                let reset_pos = pos;
-                if self.reader.set_pos(reset_pos).is_err() {
+                // `InstructionKind::decode` reads the opcode itself
+                if self.reader.set_pos(pos).is_err() {
                     self.ended = true;
                     return Some(Err(DecodeError::Io(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         "failed to reset position",
                     ))));
                 }
-                let start_decode_pos = self.reader.pos();
                 match InstructionKind::decode(self.reader) {
-                    Ok(kind) => {
-                        let end_decode_pos = self.reader.pos();
-                        let original = self.reader.bytes[start_decode_pos..end_decode_pos].to_vec();
-                        (kind, original)
-                    }
+                    Ok(kind) => kind,
                     Err(e) => {
                         self.ended = true;
                         return Some(Err(e));
@@ -1079,23 +1060,19 @@ impl<'a> Iterator for InstructionIterator<'a> {
             }
         };
 
-        let end_pos = self.reader.pos();
-        let instruction = Instruction {
-            kind: kind.clone(),
-            position: ByteRange {
-                offset: pos,
-                length: end_pos - pos,
-            },
-            original_bytes,
-        };
-
         // Check if we should stop parsing
         self.ended = match self.parse_type {
             ParseType::ReadAll => !self.reader.has_at_least(1),
             ParseType::ReadTillEnd => matches!(kind, InstructionKind::End),
         };
 
-        Some(Ok(instruction))
+        Some(Ok(Instruction {
+            kind,
+            position: ByteRange {
+                offset: pos,
+                length: self.reader.pos() - pos,
+            },
+        }))
     }
 }
 

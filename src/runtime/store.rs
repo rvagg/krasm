@@ -1318,7 +1318,6 @@ mod tests {
         Instruction {
             kind,
             position: ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
         }
     }
 
@@ -1328,7 +1327,7 @@ mod tests {
         return_types: Vec<ValueType>,
     ) -> StructuredFunction {
         let instrs: Vec<Instruction> = instructions.into_iter().map(make_instruction).collect();
-        StructureBuilder::build_function(&instrs, local_count, return_types).expect("Structure building should succeed")
+        StructureBuilder::build_function(instrs, local_count, return_types).expect("Structure building should succeed")
     }
 
     /// Create a module with a single function that returns a constant i32
