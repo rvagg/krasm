@@ -71,6 +71,38 @@ fn module_validation_requires_constant_expressions_to_end() {
 }
 
 #[test]
+fn module_validation_requires_blocks_to_match_their_ends() {
+    use krasm::ValidationError;
+    use krasm::parser::instruction::InstructionKind;
+
+    // The body is `block nop end end`; each edit breaks its structure.
+    let validate = |edit: fn(&mut Vec<InstructionKind>)| {
+        let source = "(module (func (block (nop))))";
+        let mut module = krasm::wat::parse(source).unwrap().into_inner().unwrap();
+        let instructions = &mut module.code.code[0].instructions;
+        let template = instructions[0].clone();
+        let mut kinds = instructions.drain(..).map(|instruction| instruction.kind).collect();
+        edit(&mut kinds);
+        instructions.extend(kinds.into_iter().map(|kind| {
+            let mut instruction = template.clone();
+            instruction.kind = kind;
+            instruction
+        }));
+        ValidatedModule::new(module)
+    };
+    assert!(validate(|_| ()).is_ok());
+
+    let unclosed_block = validate(|kinds| drop(kinds.pop()));
+    assert!(matches!(unclosed_block, Err(ValidationError::UnexpectedEndOfFunction)));
+    let empty = validate(|kinds| kinds.clear());
+    assert!(matches!(empty, Err(ValidationError::UnexpectedEndOfFunction)));
+    let after_the_end = validate(|kinds| kinds.push(InstructionKind::Return));
+    assert!(matches!(after_the_end, Err(ValidationError::UnexpectedToken)));
+    let else_without_if = validate(|kinds| kinds[1] = InstructionKind::Else);
+    assert!(matches!(else_without_if, Err(ValidationError::InvalidInstruction)));
+}
+
+#[test]
 fn module_validation_sees_edits_made_after_a_lookup() {
     use krasm::ValidationError;
 

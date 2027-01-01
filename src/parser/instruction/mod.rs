@@ -6,42 +6,71 @@
 pub mod decode;
 pub mod encode;
 pub(crate) mod signature;
-pub mod streaming_decode;
 
 pub use decode::{DecodeError, InstructionIterator, ParseType};
-pub use streaming_decode::{VecCollector, decode_function, decode_with_processor};
 
 use super::encoding;
-use super::module::ValueType;
+use super::module::{Locals, Module, ValueType};
+use super::reader::Reader;
+use super::validate::{CodeValidator, ConstantExpressionValidator, ValidationError, Validator};
 use InstructionKind::*;
 use SimdOp::*;
 use fhex::ToHex;
 use std::fmt;
 
+/// Decode an expression (spec 5.4.9), validating each instruction as it is read.
+fn decode_expression(
+    validator: &mut impl Validator,
+    parse_type: ParseType,
+    reader: &mut Reader,
+) -> Result<Vec<Instruction>, DecodeError> {
+    let mut instructions = Vec::new();
+    for instruction in InstructionIterator::new(reader, parse_type) {
+        let instruction = instruction?;
+        validator.validate(&instruction)?;
+        instructions.push(instruction);
+        if validator.ended() {
+            break;
+        }
+    }
+    validator.finalise()?;
+    Ok(instructions)
+}
+
+/// Decode the instructions of a function body, which follow its `locals`.
+/// `function_index` counts the module's own functions, not its imports.
+pub fn decode_function(
+    reader: &mut Reader,
+    module: &Module,
+    locals: &Locals,
+    function_index: u32,
+) -> Result<Vec<Instruction>, DecodeError> {
+    let ftype = module
+        .get_function_type(function_index as usize)
+        .ok_or(ValidationError::UnknownFunctionType)?;
+    let mut validator = CodeValidator::new(module, locals, ftype);
+    decode_expression(&mut validator, ParseType::ReadAll, reader)
+}
+
 /// Decode a constant expression (used in data segments, globals, etc)
 pub fn decode_constant_expression(
-    reader: &mut super::reader::Reader,
+    reader: &mut Reader,
     imports: &super::module::ImportSection,
     return_type: ValueType,
 ) -> Result<Vec<Instruction>, DecodeError> {
-    let mut validator = super::validate::ConstantExpressionValidator::new(imports, return_type);
-    let mut collector = VecCollector::new();
-    decode_with_processor(&mut validator, &mut collector, ParseType::ReadTillEnd, reader)?;
-    Ok(collector.into_instructions())
+    let mut validator = ConstantExpressionValidator::new(imports, return_type);
+    decode_expression(&mut validator, ParseType::ReadTillEnd, reader)
 }
 
 /// Decode a constant expression that may contain ref.func instructions
 pub fn decode_constant_expression_with_ref_func(
-    reader: &mut super::reader::Reader,
+    reader: &mut Reader,
     imports: &super::module::ImportSection,
     return_type: ValueType,
     total_functions: u32,
 ) -> Result<Vec<Instruction>, DecodeError> {
-    let mut validator =
-        super::validate::ConstantExpressionValidator::new(imports, return_type).with_function_count(total_functions);
-    let mut collector = VecCollector::new();
-    decode_with_processor(&mut validator, &mut collector, ParseType::ReadTillEnd, reader)?;
-    Ok(collector.into_instructions())
+    let mut validator = ConstantExpressionValidator::new(imports, return_type).with_function_count(total_functions);
+    decode_expression(&mut validator, ParseType::ReadTillEnd, reader)
 }
 
 /// Memory argument for memory access instructions

@@ -958,8 +958,6 @@ mod tests {
         CodeSection, Export, ExportIndex, ExportSection, Function, FunctionBody, FunctionSection, Import,
         ImportSection, Locals, Module, SectionPosition, TypeSection, ValueType,
     };
-    use crate::parser::structure_builder::StructureBuilder;
-    use crate::parser::structured::StructuredFunction;
     use crate::runtime::ImportObject;
 
     #[test]
@@ -1314,20 +1312,14 @@ mod tests {
 
     // === Cross-module call chain tests ===
 
-    fn make_instruction(kind: InstructionKind) -> Instruction {
-        Instruction {
-            kind,
-            position: ByteRange { offset: 0, length: 1 },
+    fn function_body(instructions: Vec<InstructionKind>) -> FunctionBody {
+        let position = ByteRange { offset: 0, length: 1 };
+        let instructions = instructions.into_iter().map(|kind| Instruction { kind, position });
+        FunctionBody {
+            locals: Locals::empty(),
+            instructions: instructions.collect(),
+            position: SectionPosition { start: 0, end: 0 },
         }
-    }
-
-    fn build_structured_function(
-        instructions: Vec<InstructionKind>,
-        local_count: usize,
-        return_types: Vec<ValueType>,
-    ) -> StructuredFunction {
-        let instrs: Vec<Instruction> = instructions.into_iter().map(make_instruction).collect();
-        StructureBuilder::build_function(instrs, local_count, return_types).expect("Structure building should succeed")
     }
 
     /// Create a module with a single function that returns a constant i32
@@ -1350,17 +1342,9 @@ mod tests {
         };
 
         // Function body: i32.const value, end
-        let body = build_structured_function(
-            vec![InstructionKind::I32Const { value }, InstructionKind::End],
-            0,
-            vec![ValueType::I32],
-        );
+        let body = function_body(vec![InstructionKind::I32Const { value }, InstructionKind::End]);
         module.code = CodeSection {
-            code: vec![FunctionBody {
-                locals: Locals::empty(),
-                body,
-                position: SectionPosition { start: 0, end: 0 },
-            }],
+            code: vec![body],
             position: SectionPosition { start: 0, end: 0 },
         };
 
@@ -1406,17 +1390,9 @@ mod tests {
 
         // Function body: call 0 (the imported function), end
         // Function index 0 is the import, our local function is index 1
-        let body = build_structured_function(
-            vec![InstructionKind::Call { func_idx: 0 }, InstructionKind::End],
-            0,
-            vec![ValueType::I32],
-        );
+        let body = function_body(vec![InstructionKind::Call { func_idx: 0 }, InstructionKind::End]);
         module.code = CodeSection {
-            code: vec![FunctionBody {
-                locals: Locals::empty(),
-                body,
-                position: SectionPosition { start: 0, end: 0 },
-            }],
+            code: vec![body],
             position: SectionPosition { start: 0, end: 0 },
         };
 
@@ -1467,22 +1443,14 @@ mod tests {
         };
 
         // call 0; i32.const add_value; i32.add; end
-        let body = build_structured_function(
-            vec![
-                InstructionKind::Call { func_idx: 0 },
-                InstructionKind::I32Const { value: add_value },
-                InstructionKind::I32Add,
-                InstructionKind::End,
-            ],
-            0,
-            vec![ValueType::I32],
-        );
+        let body = function_body(vec![
+            InstructionKind::Call { func_idx: 0 },
+            InstructionKind::I32Const { value: add_value },
+            InstructionKind::I32Add,
+            InstructionKind::End,
+        ]);
         module.code = CodeSection {
-            code: vec![FunctionBody {
-                locals: Locals::empty(),
-                body,
-                position: SectionPosition { start: 0, end: 0 },
-            }],
+            code: vec![body],
             position: SectionPosition { start: 0, end: 0 },
         };
 

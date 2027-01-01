@@ -8,7 +8,6 @@ use crate::parser::module::{
     Export, ExportIndex, Function, FunctionBody, FunctionType, Global, GlobalType, Limits, Locals, Memory, Module,
     RefType, SectionPosition, TableType, ValueType,
 };
-use crate::parser::structured::StructuredFunction;
 use crate::runtime::{ImportObject, Memory as RuntimeMemory, Store, Table, Value};
 
 /// Build a [`Module`] representing the spectest host module.
@@ -101,12 +100,7 @@ fn add_func(m: &mut Module, name: &str, parameters: Vec<ValueType>, return_types
     m.functions.functions.push(Function { ftype_index: typeidx });
     m.code.code.push(FunctionBody {
         locals: Locals::new(vec![]),
-        body: StructuredFunction {
-            body: vec![],
-            local_count: 0,
-            return_types: vec![],
-            end_instruction: None,
-        },
+        instructions: vec![],
         position: SectionPosition { start: 0, end: 0 },
     });
     let funcidx = (m.functions.functions.len() - 1) as u32;

@@ -20,9 +20,8 @@ use super::module::{
     DataMode, ElementMode, ExportIndex, ExternalKind, FunctionType, GlobalType, Limits, Module, Positional, RefType,
     TableType, ValueType, ValueType::*,
 };
-use super::structured::StructuredInstruction;
 use crate::parser::instruction::signature::{Signature, context_signature, fixed_signature, simd_signature};
-use crate::parser::instruction::{BlockType, ByteRange, Instruction, InstructionKind, SimdOp};
+use crate::parser::instruction::{BlockType, Instruction, InstructionKind, SimdOp};
 use InstructionKind::*;
 use MaybeValue::{Unknown, Val};
 use SimdOp::*;
@@ -1339,7 +1338,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
     for global in &module.globals.globals {
         let mut v = ConstantExpressionValidator::new(&module.imports, global.global_type.value_type)
             .with_function_count(total_functions);
-        validate_const_expr(&global.init, &mut v)?;
+        validate_expression(&global.init, &mut v)?;
     }
 
     // Validate element segments
@@ -1347,7 +1346,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
         // Active element offset must evaluate to i32
         if let ElementMode::Active { offset, .. } = &elem.mode {
             let mut v = ConstantExpressionValidator::new(&module.imports, I32);
-            validate_const_expr(offset, &mut v)?;
+            validate_expression(offset, &mut v)?;
         }
 
         // Each init expression must produce the element's ref type
@@ -1358,7 +1357,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
         for init in &elem.init {
             let mut v =
                 ConstantExpressionValidator::new(&module.imports, init_type).with_function_count(total_functions);
-            validate_const_expr(init, &mut v)?;
+            validate_expression(init, &mut v)?;
         }
     }
 
@@ -1366,7 +1365,7 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
     for data in &module.data.data {
         if let DataMode::Active { offset, .. } = &data.mode {
             let mut v = ConstantExpressionValidator::new(&module.imports, I32);
-            validate_const_expr(offset, &mut v)?;
+            validate_expression(offset, &mut v)?;
         }
     }
 
@@ -1381,55 +1380,25 @@ pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
         }
 
         let mut v = CodeValidator::new(module, &body.locals, ftype);
-        validate_structured(&body.body.body, &mut v)?;
-        v.validate(&validation_instr(InstructionKind::End))?;
-        v.finalise()?;
+        validate_expression(&body.instructions, &mut v)?;
     }
 
     Ok(())
 }
 
-// Walk a structured instruction tree, feeding each instruction to the validator
-// in the flat order it expects (Block → body → End, etc.).
-fn validate_structured(body: &[StructuredInstruction], validator: &mut impl Validator) -> Result<(), ValidationError> {
-    for si in body {
-        match si {
-            StructuredInstruction::Plain(instr) => {
-                validator.validate(instr)?;
-            }
-            StructuredInstruction::Block { block_type, body, .. } => {
-                validator.validate(&validation_instr(InstructionKind::Block {
-                    block_type: *block_type,
-                }))?;
-                validate_structured(body, validator)?;
-                validator.validate(&validation_instr(InstructionKind::End))?;
-            }
-            StructuredInstruction::Loop { block_type, body, .. } => {
-                validator.validate(&validation_instr(InstructionKind::Loop {
-                    block_type: *block_type,
-                }))?;
-                validate_structured(body, validator)?;
-                validator.validate(&validation_instr(InstructionKind::End))?;
-            }
-            StructuredInstruction::If {
-                block_type,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                validator.validate(&validation_instr(InstructionKind::If {
-                    block_type: *block_type,
-                }))?;
-                validate_structured(then_branch, validator)?;
-                if let Some(else_body) = else_branch {
-                    validator.validate(&validation_instr(InstructionKind::Else))?;
-                    validate_structured(else_body, validator)?;
-                }
-                validator.validate(&validation_instr(InstructionKind::End))?;
-            }
+/// Validate an expression, which must end at the `end` that closes it.
+fn validate_expression(instructions: &[Instruction], validator: &mut impl Validator) -> Result<(), ValidationError> {
+    let mut instructions = instructions.iter();
+    for instruction in instructions.by_ref() {
+        validator.validate(instruction)?;
+        if validator.ended() {
+            break;
         }
     }
-    Ok(())
+    if instructions.next().is_some() {
+        return Err(ValidationError::UnexpectedToken);
+    }
+    validator.finalise()
 }
 
 // Validate limits: min <= max (if present), and both <= absolute_max.
@@ -1446,20 +1415,4 @@ fn validate_limits(limits: &Limits, absolute_max: u32, too_large: ValidationErro
         return Err(too_large);
     }
     Ok(())
-}
-
-// Feed a flat constant expression through the validator and finalise.
-fn validate_const_expr(instrs: &[Instruction], validator: &mut impl Validator) -> Result<(), ValidationError> {
-    for instr in instrs {
-        validator.validate(instr)?;
-    }
-    validator.finalise()
-}
-
-/// Synthesise a minimal Instruction for validation (only `kind` is inspected).
-fn validation_instr(kind: InstructionKind) -> Instruction {
-    Instruction {
-        kind,
-        position: ByteRange { offset: 0, length: 0 },
-    }
 }

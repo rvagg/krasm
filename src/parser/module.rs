@@ -1329,8 +1329,7 @@ impl CodeSection {
             });
 
             let mut indent: usize = 0;
-            let instructions = function_body.body.flatten();
-            instructions.iter().for_each(|instruction| {
+            function_body.instructions.iter().for_each(|instruction| {
                 // Get the InstructionKind directly
                 let inst_kind = &instruction.kind;
 
@@ -1759,8 +1758,9 @@ impl Locals {
 #[derive(Debug)]
 pub struct FunctionBody {
     pub locals: Locals,
-    // Structured representation - avoids re-processing during execution
-    pub body: crate::parser::structured::StructuredFunction,
+    /// The body's expression (spec 5.4.9): its instructions in the order the
+    /// file has them, ending with the `end` that closes the body.
+    pub instructions: Vec<instruction::Instruction>,
     pub position: SectionPosition, // sub-section position
 }
 
@@ -2228,8 +2228,7 @@ impl fmt::Display for FunctionBody {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "locals = {:?}", self.locals).unwrap();
         write!(f, " instructions = ").unwrap();
-        let instructions = self.body.flatten();
-        for instruction in &instructions {
+        for instruction in &self.instructions {
             write!(f, "{instruction} ")?;
         }
         Ok(())
@@ -2354,7 +2353,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(bytes_of(&module.globals.globals[0].init), global);
-        assert_eq!(bytes_of(&module.code.code[0].body.flatten()), body);
+        assert_eq!(bytes_of(&module.code.code[0].instructions), body);
 
         let elsewhere = |offset, length| Instruction {
             kind: InstructionKind::Nop,
@@ -2368,7 +2367,6 @@ mod tests {
     #[test]
     fn instructions_from_text_have_no_bytes() {
         let module = crate::wat::parse("(module (func (nop)))").unwrap();
-        let instructions = module.code.code[0].body.flatten();
-        assert_eq!(module.instruction_bytes(&instructions[0]), None);
+        assert_eq!(module.instruction_bytes(&module.code.code[0].instructions[0]), None);
     }
 }
