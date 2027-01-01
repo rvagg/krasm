@@ -15,7 +15,7 @@ use fhex::ToHex;
 
 use crate::parser::encoding::{DESC_FUNC, DESC_GLOBAL, DESC_MEMORY, DESC_TABLE};
 use crate::parser::index_spaces::IndexSpaceTypes;
-use crate::parser::instruction::{self, InstructionKind};
+use crate::parser::instruction::{self, ByteRange, InstructionKind};
 
 /// Checks if a string contains the specific control character sequence that WABT displays as empty.
 /// WABT shows the sequence "\x00\x01\x02...\x0F" (exactly 16 bytes, values 0-15) as empty <> or "".
@@ -78,9 +78,33 @@ pub struct Module {
     /// every section it reads has been decoded by then. `OnceLock` keeps
     /// `Module` `Sync`, so `Arc<Module>` is shareable.
     pub(crate) index_space_types: OnceLock<IndexSpaceTypes>,
+
+    /// The file the module was decoded from, if it was.
+    pub(crate) source: Option<Source>,
+}
+
+/// A module's file, kept because encoding loses detail: a LEB128 integer can be
+/// padded, and linkers leave many that are.
+pub(crate) struct Source(pub(crate) Vec<u8>);
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Source({} bytes)", self.0.len())
+    }
 }
 
 impl Module {
+    /// The bytes `instruction` was decoded from, exactly as the file has them.
+    ///
+    /// `None` if the module or the instruction wasn't decoded from a file, as
+    /// with WAT source. The instruction must come from this module: its position
+    /// means nothing in another's file.
+    pub fn instruction_bytes(&self, instruction: &instruction::Instruction) -> Option<&[u8]> {
+        let ByteRange { offset, length } = instruction.position;
+        let bytes = self.source.as_ref()?.0.get(offset..offset.checked_add(length)?)?;
+        (!bytes.is_empty()).then_some(bytes)
+    }
+
     /// The types in the function, global and table index spaces.
     pub fn index_space_types(&self) -> &IndexSpaceTypes {
         self.index_space_types.get_or_init(|| IndexSpaceTypes::new(self))
@@ -1317,7 +1341,7 @@ impl CodeSection {
                 }
 
                 // Use the original bytes for display - this preserves byte-perfect encoding
-                let coding_bytes = instruction.original_bytes.clone();
+                let coding_bytes = unit.instruction_bytes(instruction).unwrap_or_default();
 
                 // Get the string representation with context
                 let coding_string = inst_kind.format_with_context(unit);
@@ -1388,17 +1412,17 @@ impl CodeSection {
                             // - 4-byte encoding (e.g., 0x86 0x80 0x80 0x00) -> offset = 3
                             // - 5-byte encoding (e.g., 0x87 0x80 0x80 0x80 0x00) -> offset = 4
                             let pos_offset = subopcode_bytes.len() - 1;
-                            (pos + pos_offset, vec![0x80, 0x00], coding_bytes.len())
+                            (pos + pos_offset, &[0x80, 0x00][..], coding_bytes.len())
                         } else {
                             // For canonical encodings, show the full bytes including prefix
-                            (pos, coding_bytes.clone(), coding_bytes.len())
+                            (pos, coding_bytes, coding_bytes.len())
                         }
                     } else {
                         // Other 0xFC instructions show the full bytes
-                        (pos, coding_bytes.clone(), coding_bytes.len())
+                        (pos, coding_bytes, coding_bytes.len())
                     }
                 } else {
-                    (pos, coding_bytes.clone(), coding_bytes.len())
+                    (pos, coding_bytes, coding_bytes.len())
                 };
 
                 // all of the complexity here is to get nice wrapping when we overflow 26 chars in
@@ -2084,6 +2108,7 @@ impl Module {
             data_count: DataCountSection::new(),
             custom: Vec::new(),
             index_space_types: OnceLock::new(),
+            source: None,
         }
     }
 }
@@ -2287,5 +2312,63 @@ impl fmt::Display for ValueType {
                 ValueType::ExternRef => "externref",
             }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::instruction::Instruction;
+    use crate::parser::reader::Reader;
+    use std::collections::HashMap;
+
+    #[test]
+    fn instruction_bytes_are_the_files_own() {
+        // Several integers are padded, as linkers leave them; encoding would shorten these.
+        let global: [&[u8]; 2] = [&[0x41, 0x81, 0x80, 0x00], &[0x0b]];
+        let body: [&[u8]; 8] = [
+            &[0x02, 0x40],                   // block
+            &[0x41, 0x82, 0x00],             // i32.const 2
+            &[0x1a],                         // drop
+            &[0x0b],                         // end
+            &[0x43, 0x00, 0x00, 0x00, 0x00], // f32.const 0
+            &[0xfc, 0x80, 0x00],             // i32.trunc_sat_f32_s
+            &[0x1a],                         // drop
+            &[0x0b],                         // end
+        ];
+        let file = [
+            &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00][..],
+            &[0x01, 0x04, 0x01, 0x60, 0x00, 0x00], // type: () -> ()
+            &[0x03, 0x02, 0x01, 0x00],             // function
+            &[0x06, 0x08, 0x01, 0x7f, 0x00],       // global: i32
+            &global.concat(),
+            &[0x0a, 0x14, 0x01, 0x12, 0x00], // code: one body, no locals
+            &body.concat(),
+        ]
+        .concat();
+        let module = crate::parser::parse(&HashMap::new(), "test", &mut Reader::new(file)).unwrap();
+
+        let bytes_of = |instructions: &[Instruction]| -> Vec<Vec<u8>> {
+            (instructions.iter())
+                .map(|instruction| module.instruction_bytes(instruction).unwrap().to_vec())
+                .collect()
+        };
+        assert_eq!(bytes_of(&module.globals.globals[0].init), global);
+        assert_eq!(bytes_of(&module.code.code[0].body.flatten()), body);
+
+        let elsewhere = |offset, length| Instruction {
+            kind: InstructionKind::Nop,
+            position: ByteRange { offset, length },
+        };
+        assert_eq!(module.instruction_bytes(&elsewhere(0, 0)), None);
+        assert_eq!(module.instruction_bytes(&elsewhere(1000, 1)), None);
+        assert_eq!(module.instruction_bytes(&elsewhere(usize::MAX, 1)), None);
+    }
+
+    #[test]
+    fn instructions_from_text_have_no_bytes() {
+        let module = crate::wat::parse("(module (func (nop)))").unwrap();
+        let instructions = module.code.code[0].body.flatten();
+        assert_eq!(module.instruction_bytes(&instructions[0]), None);
     }
 }

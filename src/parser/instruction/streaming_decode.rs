@@ -69,7 +69,7 @@ impl StreamingStructureProcessor {
 
 impl InstructionProcessor for StreamingStructureProcessor {
     fn process(&mut self, instruction: Instruction) -> Result<(), DecodeError> {
-        self.builder.process_instruction(&instruction).map_err(DecodeError::Io)
+        self.builder.process_instruction(instruction).map_err(DecodeError::Io)
     }
 
     fn finalise(self) -> Result<(), DecodeError> {
@@ -192,7 +192,6 @@ mod tests {
         let inst1 = Instruction {
             kind: InstructionKind::I32Const { value: 42 },
             position: crate::parser::instruction::ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
         };
 
         collector.process(inst1.clone()).unwrap();
@@ -200,7 +199,6 @@ mod tests {
         let inst2 = Instruction {
             kind: InstructionKind::End,
             position: crate::parser::instruction::ByteRange { offset: 1, length: 1 },
-            original_bytes: vec![],
         };
 
         collector.process(inst2.clone()).unwrap();

@@ -470,6 +470,7 @@ impl ParseContext {
             },
             custom: Vec::new(),
             index_space_types: std::sync::OnceLock::new(),
+            source: None,
         }
     }
 }
@@ -973,7 +974,7 @@ fn parse_func(list: SExprList<'_>, ctx: &mut ParseContext) -> Result<(), ParseEr
             return_types: Vec::new(),
         });
 
-    let structured = StructureBuilder::build_function(&body, ctx.local_count as usize, func_type.return_types.clone())
+    let structured = StructureBuilder::build_function(body, ctx.local_count as usize, func_type.return_types.clone())
         .map_err(|e| ParseError::new(e.to_string(), list.span))?;
 
     ctx.functions.push(Function { ftype_index: type_idx });
@@ -3330,7 +3331,6 @@ fn make_instruction(kind: InstructionKind) -> Instruction {
     Instruction {
         kind,
         position: ByteRange { offset: 0, length: 0 },
-        original_bytes: Vec::new(),
     }
 }
 

@@ -1461,6 +1461,5 @@ fn validation_instr(kind: InstructionKind) -> Instruction {
     Instruction {
         kind,
         position: ByteRange { offset: 0, length: 0 },
-        original_bytes: Vec::new(),
     }
 }

@@ -65,7 +65,8 @@ pub enum BlockType {
     FuncType(u32),
 }
 
-/// Position information for an instruction in the binary
+/// Where an instruction sits in the module's file, or zero length for one that
+/// wasn't read from a file.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ByteRange {
     pub offset: usize,
@@ -76,10 +77,9 @@ pub struct ByteRange {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instruction {
     pub kind: InstructionKind,
+    /// Finds the bytes it was decoded from, with
+    /// [`Module::instruction_bytes`](crate::Module::instruction_bytes).
     pub position: ByteRange,
-    /// Original bytes for instructions with non-canonical encodings (e.g., 0xFC prefix)
-    /// This preserves the exact byte representation for byte-perfect output
-    pub original_bytes: Vec<u8>,
 }
 
 impl fmt::Display for Instruction {

@@ -55,7 +55,7 @@ pub mod test {
         fn module(&self) -> Module {
             let mut body = self.instructions.clone();
             body.push(make_instruction(InstructionKind::End));
-            let body = StructureBuilder::build_function(&body, 0, self.return_types.clone())
+            let body = StructureBuilder::build_function(body, 0, self.return_types.clone())
                 .expect("Structure building should succeed");
 
             let mut module = Module::new("test");
@@ -111,7 +111,6 @@ pub mod test {
         Instruction {
             kind,
             position: ByteRange { offset: 0, length: 1 },
-            original_bytes: vec![],
         }
     }
 }

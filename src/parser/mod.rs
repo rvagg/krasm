@@ -156,6 +156,8 @@ pub fn parse(
         }
     }
 
+    unit.source = Some(module::Source(bytes.bytes.clone()));
+
     // Every section and function body was validated as it was decoded.
     Ok(ValidatedModule::from_validated(unit))
 }
@@ -1037,12 +1039,10 @@ impl module::Element {
                             instruction::Instruction {
                                 kind: instruction::InstructionKind::RefFunc { func_idx: func_index },
                                 position: instruction::ByteRange { offset: 0, length: 0 },
-                                original_bytes: Vec::new(),
                             },
                             instruction::Instruction {
                                 kind: instruction::InstructionKind::End,
                                 position: instruction::ByteRange { offset: 0, length: 0 },
-                                original_bytes: Vec::new(),
                             },
                         ]
                     })
