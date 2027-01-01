@@ -58,8 +58,11 @@ const SCRATCH: [[u8; 2]; 3] = [[1, 0x7d], [1, 0x7c], [1, 0x7b]];
 pub fn has_room(module: &Module) -> bool {
     let mut bodies = module.code.code.iter().filter(|body| chooses_nan(body));
     bodies.all(|body| {
-        let instructions = body.body.flatten();
-        let replacements = instructions.iter().filter(|i| nan_shape(&i.kind).is_some()).count();
+        let replacements = body
+            .instructions
+            .iter()
+            .filter(|i| nan_shape(&i.kind).is_some())
+            .count();
         let size = (body.position.end - body.position.start) as usize;
         body.locals.len() + SCRATCH.len() as u64 <= MAX_LOCALS && size + (replacements + 1) * MAX_ADDED <= MAX_BODY
     })
@@ -86,8 +89,12 @@ fn rewrite_body(module: &Module, index: usize, body: &FunctionBody, bytes: &[u8]
     if !chooses_nan(body) {
         return bytes[start..end].to_vec();
     }
-    let instructions = body.body.flatten();
-    let first = instructions.first().expect("a body ends with `end`").position.offset;
+    let first = body
+        .instructions
+        .first()
+        .expect("a body ends with `end`")
+        .position
+        .offset;
     let mut declarations = &bytes[start..first];
     let count = read_uleb128(&mut declarations);
 
@@ -103,7 +110,7 @@ fn rewrite_body(module: &Module, index: usize, body: &FunctionBody, bytes: &[u8]
     // Parameters are numbered first, then locals as declared (spec 2.5.3).
     let scratch = signature.parameters.len() + body.locals.len() as usize;
     let mut copied = first;
-    for instruction in &instructions {
+    for instruction in &body.instructions {
         if let Some(shape) = nan_shape(&instruction.kind) {
             let next = instruction.position.offset + instruction.position.length;
             out.extend(&bytes[copied..next]);
@@ -166,7 +173,9 @@ impl Shape {
 }
 
 fn chooses_nan(body: &FunctionBody) -> bool {
-    (body.body.flatten().iter()).any(|instruction| nan_shape(&instruction.kind).is_some())
+    body.instructions
+        .iter()
+        .any(|instruction| nan_shape(&instruction.kind).is_some())
 }
 
 /// The shape of the operation's result, if the specification lets it choose

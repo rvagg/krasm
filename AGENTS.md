@@ -65,7 +65,7 @@ clarity must leave the numbers alone.
 ValidatedModule --> encoder --> .wasm bytes
 
 Store::create_instance(&ValidatedModule)
-   --> compiler: structured tree -> flat bytecode, typed against validation
+   --> compiler: instructions -> flat bytecode, typed against validation
    --> Instance: memories, tables, globals as addresses into Store resources
 Store::invoke_export
    --> flat executor: untagged word stack, handler per op, tail-call dispatch
@@ -105,8 +105,6 @@ src/parser/              Binary decoder, validator, module model
   index_spaces.rs        Types of each index space, imports first; declared functions
   module.rs              Module, sections, types
   instruction/           Opcode decode/encode, signatures, SIMD under 0xFD
-  structure_builder.rs   Flat instructions -> structured control flow
-  structured.rs          Structured function tree
   validate.rs            Module-level validation of a built Module
 
 src/wat/                 Text format: cursor, lexer, s-expressions, parser, spans
@@ -116,7 +114,7 @@ src/encoder.rs           Module -> .wasm
 src/runtime/
   store.rs               Store<T>: resources, addresses, cross-module calls, host functions
   instance.rs            Instantiation and resource address maps
-  compiler.rs, compiler/ Structured tree -> flat bytecode; lower.rs is the op table,
+  compiler.rs, compiler/ Instructions -> flat bytecode; lower.rs is the op table,
                          emit.rs the op sequence with branch fixups and run metering
   bytecode.rs            Op, BrTarget, CompiledFunction; depths and arities in words
   flat_executor/         The engine; words.rs is the untagged word model
@@ -196,6 +194,10 @@ Standing defences, which changes must preserve:
   lengths from guest `i32`s are validated for sign and range before any
   cast to `usize`; offsets into guest memory are combined with `checked_add`
   and `checked_mul`, never bare `+`.
+- Loading never recurses on a module's nesting: function bodies are lists of
+  instructions, and the validator and compiler keep their open blocks on the
+  heap (`tests/load_tests.rs`). Their work grows with the size of the code. The
+  text parser does recurse, on parentheses and on blocks.
 - Linear memory bounds-checks every access and validates growth against the
   maximum. Tables likewise.
 - Execution is bounded three ways: an optional instruction budget per
@@ -219,6 +221,9 @@ Known gaps, each a welcome contribution:
 
 - `resolve_path` canonicalises then opens, a time-of-check gap. Closing it
   means opening relative to the preopen's descriptor (`openat`).
+- The text parser recurses on each nested parenthesis, and on each nested
+  `block`, `loop` or `if` written without them (`block block end end`), so
+  deeply nested WAT can overflow the host's stack. Both need a nesting limit.
 - `path_open` always follows symlinks; the spec says the final component
   should not when `LOOKUP_SYMLINK_FOLLOW` is absent.
 
@@ -277,6 +282,7 @@ Everything runs with `cargo test`; `./check.sh` is the full gate.
 | `tests/encoder_tests.rs` | Encode -> parse -> encode is byte-stable |
 | `tests/validation_tests.rs` | The decoder's inline validation and `ValidatedModule::new` agree |
 | `tests/host_boundary_tests.rs` | Signature and value checks where calls leave validated code |
+| `tests/load_tests.rs` | Deep nesting loads in bounded host stack, and many blocks over many operands in linear time |
 | `tests/host_stack_tests.rs` | Long loops, long code and deep recursion run in bounded host stack; `--profile embedder` builds the handlers that call |
 | `tests/instruction_budget_tests.rs` | Hand-counted budgets complete at N and exhaust at N-1 |
 | `tests/instruction_profile_tests.rs` | Dispatch counts, behind `instruction-profile` |

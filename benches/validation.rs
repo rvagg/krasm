@@ -38,7 +38,7 @@ fn load_test_module(test_name: &str) -> Vec<u8> {
 fn count_memory_instructions(module: &parser::module::Module) -> usize {
     let mut count = 0;
     for code in &module.code.code {
-        for inst in code.body.flatten() {
+        for inst in &code.instructions {
             use parser::instruction::InstructionKind::*;
             match &inst.kind {
                 I32Load { .. }
@@ -81,7 +81,7 @@ fn count_memory_instructions(module: &parser::module::Module) -> usize {
 fn count_call_instructions(module: &parser::module::Module) -> usize {
     let mut count = 0;
     for code in &module.code.code {
-        for inst in code.body.flatten() {
+        for inst in &code.instructions {
             use parser::instruction::InstructionKind::*;
             match &inst.kind {
                 Call { .. } | CallIndirect { .. } => count += 1,

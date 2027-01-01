@@ -1,16 +1,20 @@
-//! Compiler from structured instruction tree to flat bytecode.
+//! Compiler from a function body's instructions to flat bytecode.
 //!
-//! Walks the `StructuredFunction` tree and emits a linear `Vec<Op>` with
+//! Reads the instructions in order and emits a linear `Vec<Op>` with
 //! pre-resolved branch targets. The key transformation is converting wasm's
 //! depth-relative branch indices (`br 2`) into absolute bytecode positions
 //! (`br -> 47`).
 //!
-//! The compiler maintains a label stack during tree traversal. Each block/loop
-//! pushes a label; `br N` looks up N levels to find the target:
+//! The compiler keeps a stack of labels (spec 4.4.8), one for each block that
+//! is open. `block`, `loop` and `if` push one, the matching `end` pops it, and
+//! `br N` looks up N levels to find the target:
 //! - For blocks: the target is the instruction after the block's End
-//!   (forward jump, patched after the body is emitted)
+//!   (forward jump, patched when the End is reached)
 //! - For loops: the target is the loop's first body instruction
 //!   (backward jump, known at entry)
+//!
+//! The label stack is a `Vec`, so a guest's nesting costs heap in proportion
+//! to its code and never deepens the host's stack.
 //!
 //! Branch ops carry stack cleanup metadata (arity + stack_depth) so the flat
 //! executor can properly handle multi-value blocks without a runtime label
@@ -25,8 +29,7 @@ use super::RuntimeError;
 use super::bytecode::{BrTarget, CompiledFunction, Op, value_words};
 use crate::parser::instruction::signature::{Signature, context_signature, fixed_signature};
 use crate::parser::instruction::{BlockType, Instruction, InstructionKind};
-use crate::parser::module::{FunctionType, Locals, Module, ValueType};
-use crate::parser::structured::{StructuredFunction, StructuredInstruction};
+use crate::parser::module::{FunctionBody, FunctionType, Module, ValueType};
 use emit::{Emitter, Fixup};
 use lower::lower;
 use std::fmt;
@@ -34,9 +37,9 @@ use std::fmt;
 mod emit;
 mod lower;
 
-/// A label on the compile-time stack: where its branches go, the operand
-/// depth they unwind to, and the types they carry (a block's results, or a
-/// loop's parameters).
+/// The label of an open block: where its branches go, the operand depth they
+/// unwind to, and the types they carry (a block's results, or a loop's
+/// parameters).
 struct Label<'a> {
     target: LabelTarget,
     stack_depth: u32,
@@ -44,6 +47,18 @@ struct Label<'a> {
     /// `stack_depth` and the words `types` occupy, as branch ops count them.
     word_depth: u32,
     word_arity: u16,
+    /// What the block leaves above `stack_depth` when it ends.
+    results: &'a [ValueType],
+    /// Set from an `if` to its `else`, or to its `end` if it has none.
+    awaiting_else: Option<AwaitingElse<'a>>,
+}
+
+/// An `if` whose `else` has not been reached.
+struct AwaitingElse<'a> {
+    /// The jump past the then-body, emitted before its target was known.
+    skip_then: Fixup,
+    /// The `if`'s parameters, which the jump arrives with.
+    params: &'a [ValueType],
 }
 
 enum LabelTarget {
@@ -90,24 +105,17 @@ pub fn compile_module(module: &Module) -> Result<Vec<CompiledFunction>> {
                 .types
                 .get(decl.ftype_index)
                 .ok_or_else(|| invalid(format!("unknown function type {}", decl.ftype_index)))?;
-            compile(&func.body, ftype, &func.locals, module)
+            compile(func, ftype, module)
         })
         .collect()
 }
 
-/// Compile a structured function into flat bytecode.
+/// Compile a function body into flat bytecode.
 ///
-/// `ftype` is the function's signature and `locals` its declared
-/// (non-parameter) locals, which also give the typed zero defaults for frame
-/// initialisation. `module` is where block types, callees, globals and tables
-/// are looked up.
-pub fn compile<'a>(
-    func: &'a StructuredFunction,
-    ftype: &'a FunctionType,
-    locals: &Locals,
-    module: &'a Module,
-) -> Result<CompiledFunction> {
-    let locals = locals.types(&ftype.parameters);
+/// `ftype` is the function's signature, whose parameters are its first locals.
+/// `module` is where block types, callees, globals and tables are looked up.
+pub fn compile<'a>(body: &'a FunctionBody, ftype: &'a FunctionType, module: &'a Module) -> Result<CompiledFunction> {
+    let locals = body.locals.types(&ftype.parameters);
     let local_offsets = (locals.iter())
         .scan(0, |next, value_type| {
             let first = *next;
@@ -122,6 +130,7 @@ pub fn compile<'a>(
         words: 0,
         max_words: 0,
         reachable: true,
+        dead_blocks: 0,
         locals,
         local_offsets,
         module,
@@ -129,13 +138,17 @@ pub fn compile<'a>(
 
     // The function body is the outermost label. A `br` to it is a return; a
     // `br_if` or `br_table` entry jumps to the final End.
-    ctx.open_label(LabelTarget::End(Vec::new()), 0, &ftype.return_types)?;
-    ctx.emit_body(&func.body)?;
-    if ctx.reachable {
-        ctx.check_top(0, &ftype.return_types, "function end")?;
+    let results = &ftype.return_types;
+    ctx.open_label(LabelTarget::End(Vec::new()), 0, results, results)?;
+    for instruction in &body.instructions {
+        if ctx.labels.is_empty() {
+            return Err(invalid("instruction after the end of the function"));
+        }
+        ctx.emit_instruction(instruction)?;
     }
-    ctx.close_label()?;
-    ctx.op(Op::End);
+    if !ctx.labels.is_empty() {
+        return Err(invalid("function has no end"));
+    }
     let (ops, entry_cost) = ctx.emitter.finish()?;
 
     Ok(CompiledFunction {
@@ -151,7 +164,8 @@ pub fn compile<'a>(
 
 struct CompileContext<'a> {
     emitter: Emitter,
-    /// Compile-time label stack. Innermost label is last.
+    /// The open blocks' labels, innermost last. The function's own is first,
+    /// and its `end` leaves the stack empty.
     labels: Vec<Label<'a>>,
     /// Types of the operand stack's values, top last. Its length is the depth.
     stack: Vec<ValueType>,
@@ -163,6 +177,8 @@ struct CompileContext<'a> {
     /// entirely: validation allows it to be stack-polymorphic, so tracking
     /// depth through it is meaningless (and would underflow).
     reachable: bool,
+    /// Blocks opened in dead code that have not ended. They have no labels.
+    dead_blocks: u32,
     /// Parameter then declared local types, by local index.
     locals: Vec<ValueType>,
     /// Each local's first word in the frame, by local index.
@@ -319,31 +335,28 @@ impl<'a> CompileContext<'a> {
         self.emitter.emit(op);
     }
 
-    /// Push a label, checking its arity fits in a branch op.
-    fn open_label(&mut self, target: LabelTarget, stack_depth: u32, types: &'a [ValueType]) -> Result {
+    /// Push a label whose branches carry `types`, checking their count fits in
+    /// a branch op, for a block that leaves `results`.
+    fn open_label(
+        &mut self,
+        target: LabelTarget,
+        stack_depth: u32,
+        types: &'a [ValueType],
+        results: &'a [ValueType],
+    ) -> Result {
         let word_arity = count(words_of(types) as usize)?;
+        // Only the block's parameters are above `stack_depth`, but any number of
+        // operands may be beneath it, so those are never added up.
+        let word_depth = self.words - words_of(&self.stack[stack_depth as usize..]);
         self.labels.push(Label {
             target,
             stack_depth,
             types,
-            word_depth: words_of(&self.stack[..stack_depth as usize]),
+            word_depth,
             word_arity,
+            results,
+            awaiting_else: None,
         });
-        Ok(())
-    }
-
-    /// Pop the innermost label, pointing its forward branches here.
-    fn close_label(&mut self) -> Result {
-        let end = self.emitter.pos();
-        if let Some(Label {
-            target: LabelTarget::End(fixups),
-            ..
-        }) = self.labels.pop()
-        {
-            for fixup in &fixups {
-                self.emitter.patch(fixup, end)?;
-            }
-        }
         Ok(())
     }
 
@@ -356,116 +369,165 @@ impl<'a> CompileContext<'a> {
         self.reachable = true;
     }
 
-    /// Emit a sequence of structured instructions.
-    fn emit_body(&mut self, body: &'a [StructuredInstruction]) -> Result {
-        body.iter().try_for_each(|inst| self.emit_instruction(inst))
-    }
-
-    /// Emit a single structured instruction.
-    fn emit_instruction(&mut self, inst: &'a StructuredInstruction) -> Result {
-        // Dead code after an unconditional transfer is never emitted.
-        // Branch targets cannot point into it, so nothing is lost.
-        if !self.reachable {
+    /// Emit the body's next instruction.
+    fn emit_instruction(&mut self, inst: &'a Instruction) -> Result {
+        if !self.reachable && self.skip_if_dead(&inst.kind) {
             return Ok(());
         }
-        match inst {
-            StructuredInstruction::Plain(i) => self.emit_plain(i)?,
-
-            StructuredInstruction::Block { block_type, body, .. } => {
+        match &inst.kind {
+            InstructionKind::Block { block_type } => {
                 let Signature { params, results } = self.block_signature(block_type)?;
-                // Params are inside the block: branches unwind to below them.
-                let sd = self.depth_below(params.len())?;
-                self.check_top(sd, params, "block entry")?;
-
-                self.open_label(LabelTarget::End(Vec::new()), sd, results)?;
-                self.emit_body(body)?;
-                if self.reachable {
-                    self.check_top(sd, results, "block end")?;
-                }
-                self.close_label()?;
-                // Reached by fall-through or by a branch to the label: either
-                // way the block's results sit above sd.
-                self.end_block(sd, results);
+                let depth = self.enter_block(params)?;
+                self.open_label(LabelTarget::End(Vec::new()), depth, results, results)
             }
-
-            StructuredInstruction::Loop { block_type, body, .. } => {
+            InstructionKind::Loop { block_type } => {
                 let Signature { params, results } = self.block_signature(block_type)?;
-                let sd = self.depth_below(params.len())?;
-                self.check_top(sd, params, "loop entry")?;
-
+                let depth = self.enter_block(params)?;
                 // Branches restart the loop, carrying its params.
-                self.open_label(LabelTarget::Start(self.emitter.pos()), sd, params)?;
-                self.emit_body(body)?;
-                if self.reachable {
-                    self.check_top(sd, results, "loop end")?;
-                }
-                self.labels.pop();
-                self.end_block(sd, results);
+                self.open_label(LabelTarget::Start(self.emitter.pos()), depth, params, results)
             }
+            InstructionKind::If { block_type } => self.emit_if(block_type),
+            InstructionKind::Else => self.emit_else(),
+            InstructionKind::End => self.emit_end(),
+            _ => self.emit_plain(inst),
+        }
+    }
 
-            StructuredInstruction::If {
-                block_type,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                let Signature { params, results } = self.block_signature(block_type)?;
-                // The i32.eqz + br_if below consume the condition; the block's
-                // params sit directly beneath it.
-                self.pop_expect(ValueType::I32)?;
-                let sd = self.depth_below(params.len())?;
-                self.check_top(sd, params, "if entry")?;
-
-                // Skip the then-body when the condition is 0, keeping the params.
-                self.op(Op::I32Eqz);
-                let skip_then = Fixup {
-                    op: self.emitter.emit(Op::BrIf {
-                        target: BrTarget {
-                            pc: 0,
-                            arity: 0,
-                            stack_depth: self.words,
-                            cost: 0,
-                        },
-                        fallthrough_cost: 0,
-                    }),
-                    entry: 0,
-                };
-                self.open_label(LabelTarget::End(Vec::new()), sd, results)?;
-                self.emit_body(then_branch)?;
-                if self.reachable {
-                    self.check_top(sd, results, "if end")?;
-                }
-
-                if let Some(else_body) = else_branch {
-                    // The then-body jumps past the else, carrying the results.
-                    if self.reachable {
-                        self.emit_br(0)?;
-                    }
-                    // The skip enters the else with the params on the stack,
-                    // however the then-body ended.
-                    self.emitter.patch(&skip_then, self.emitter.pos())?;
-                    self.end_block(sd, params);
-                    self.emit_body(else_body)?;
-                    if self.reachable {
-                        self.check_top(sd, results, "else end")?;
-                    }
-                } else {
-                    // The implicit empty else passes the params through as
-                    // the results.
-                    if params != results {
-                        return Err(invalid(format!("if without else turns {params:?} into {results:?}")));
-                    }
-                    self.emitter.patch(&skip_then, self.emitter.pos())?;
-                }
-                self.close_label()?;
-                self.end_block(sd, results);
+    /// Skip an instruction if it is never reached, and return whether it was
+    /// skipped. Branches can't point at one, so leaving it out loses nothing.
+    ///
+    /// An `else` or `end` is reached if it belongs to the block the code went dead
+    /// in. To tell whose it is, this counts the blocks opened since then.
+    fn skip_if_dead(&mut self, kind: &InstructionKind) -> bool {
+        match kind {
+            InstructionKind::Else | InstructionKind::End if self.dead_blocks == 0 => return false,
+            InstructionKind::Block { .. } | InstructionKind::Loop { .. } | InstructionKind::If { .. } => {
+                self.dead_blocks += 1;
             }
+            InstructionKind::End => self.dead_blocks -= 1,
+            _ => {}
+        }
+        true
+    }
+
+    /// Check a block's parameters, and return the depth beneath them. They are
+    /// inside the block, so its branches unwind to there.
+    fn enter_block(&self, params: &[ValueType]) -> Result<u32> {
+        let depth = self.depth_below(params.len())?;
+        self.check_top(depth, params, "block entry")?;
+        Ok(depth)
+    }
+
+    /// `if`: jump to the else when the condition is zero.
+    ///
+    /// Bytecode has only jumps, so `if x { 7 } else { 9 }` becomes:
+    ///
+    /// ```text
+    /// 0: local.get 0
+    /// 1: i32.eqz
+    /// 2: br_if -> 5     x is zero: go to the else
+    /// 3: i32.const 7
+    /// 4: br -> 6        then-body done: jump over the else
+    /// 5: i32.const 9
+    /// 6: end
+    /// ```
+    ///
+    /// This emits ops 1 and 2. Where the else starts is not known yet, so op 2
+    /// has no target, and the label keeps a [`Fixup`] for it. The target is
+    /// filled in by [`Self::emit_else`] or, if there is no else, by
+    /// [`Self::emit_end`].
+    fn emit_if(&mut self, block_type: &'a BlockType) -> Result {
+        let Signature { params, results } = self.block_signature(block_type)?;
+        // The condition is above the block's params.
+        self.pop_expect(ValueType::I32)?;
+        let depth = self.enter_block(params)?;
+        self.op(Op::I32Eqz);
+        let skip_then = Fixup {
+            op: self.emitter.emit(Op::BrIf {
+                target: BrTarget {
+                    pc: 0,
+                    arity: 0,
+                    stack_depth: self.words,
+                    cost: 0,
+                },
+                fallthrough_cost: 0,
+            }),
+            entry: 0,
+        };
+        self.open_label(LabelTarget::End(Vec::new()), depth, results, results)?;
+        self.innermost()?.awaiting_else = Some(AwaitingElse { skip_then, params });
+        Ok(())
+    }
+
+    /// `else`: finish the then-body and start the else-body.
+    ///
+    /// In the listing at [`Self::emit_if`], this emits op 4 and fills in the
+    /// target of op 2. Op 4 waits for the `end` to learn its own target.
+    fn emit_else(&mut self) -> Result {
+        let awaiting_else = self.innermost()?.awaiting_else.take();
+        let AwaitingElse { skip_then, params } = awaiting_else.ok_or_else(|| invalid("else without if"))?;
+        self.check_results()?;
+        // A then-body that has already left, by a `return` say, needs no jump.
+        if self.reachable {
+            self.emit_br(0)?;
+        }
+        // The else-body starts at the next op, which is after that jump.
+        self.emitter.patch(&skip_then, self.emitter.pos())?;
+        // It starts with the operands the then-body started with.
+        let depth = self.innermost()?.stack_depth;
+        self.end_block(depth, params);
+        Ok(())
+    }
+
+    /// `end`: close the innermost block, and fill in the target of each jump
+    /// that was waiting to learn where it ends.
+    ///
+    /// The end is reached by falling through or by a jump; either way the
+    /// block's results are above the depth it was entered at.
+    fn emit_end(&mut self) -> Result {
+        self.check_results()?;
+        let end = self.emitter.pos();
+        let label = self.labels.pop().ok_or_else(|| invalid("end without a block"))?;
+        if let Some(AwaitingElse { skip_then, params }) = label.awaiting_else {
+            // There was no else, so a zero condition jumps to the end. It
+            // arrives with the params, which have to serve as the results.
+            if params != label.results {
+                return Err(invalid(format!(
+                    "if without else turns {params:?} into {:?}",
+                    label.results
+                )));
+            }
+            self.emitter.patch(&skip_then, end)?;
+        }
+        // Branches out of the block, and a then-body's jump over its else.
+        if let LabelTarget::End(fixups) = label.target {
+            for fixup in &fixups {
+                self.emitter.patch(fixup, end)?;
+            }
+        }
+        if self.labels.is_empty() {
+            self.op(Op::End);
+        } else {
+            self.end_block(label.stack_depth, label.results);
         }
         Ok(())
     }
 
-    /// Type a plain (non-structured) instruction and emit its op.
-    fn emit_plain(&mut self, inst: &'a Instruction) -> Result {
+    fn innermost(&mut self) -> Result<&mut Label<'a>> {
+        self.labels.last_mut().ok_or_else(|| invalid("no block is open"))
+    }
+
+    /// Check that code falling through to the innermost block's `else` or `end`
+    /// leaves the block's results.
+    fn check_results(&self) -> Result {
+        match self.labels.last() {
+            Some(label) if self.reachable => self.check_top(label.stack_depth, label.results, "block end"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Type an instruction that neither opens nor closes a block, and emit its op.
+    fn emit_plain(&mut self, inst: &Instruction) -> Result {
         let dropped = self.stack.last().copied();
         self.apply_types(&inst.kind)?;
         match &inst.kind {
@@ -507,7 +569,7 @@ impl<'a> CompileContext<'a> {
             | InstructionKind::Loop { .. }
             | InstructionKind::If { .. }
             | InstructionKind::Else
-            | InstructionKind::End => unreachable!("structured control instruction passed to emit_plain"),
+            | InstructionKind::End => unreachable!("emit_instruction handles block structure"),
 
             kind => self.op(lower(kind)),
         }
@@ -606,20 +668,9 @@ mod tests {
         wat::parse(source).expect("WAT parse failed").into_inner().unwrap()
     }
 
-    /// The plain instruction at `index` in a body, for editing.
-    fn plain_mut(body: &mut [StructuredInstruction], index: usize) -> &mut Instruction {
-        match &mut body[index] {
-            StructuredInstruction::Plain(instruction) => instruction,
-            other => panic!("expected a plain instruction, got {other:?}"),
-        }
-    }
-
-    /// The body of the block at `index`, for editing.
-    fn block_mut(body: &mut [StructuredInstruction], index: usize) -> &mut Vec<StructuredInstruction> {
-        match &mut body[index] {
-            StructuredInstruction::Block { body, .. } => body,
-            other => panic!("expected a block, got {other:?}"),
-        }
+    /// The first function's instructions, for editing.
+    fn instructions_mut(module: &mut Module) -> &mut Vec<Instruction> {
+        &mut module.code.code[0].instructions
     }
 
     fn compile_error(module: &Module) -> String {
@@ -647,30 +698,29 @@ mod tests {
         assert_eq!(compile_error(&module), "unknown function type 9");
 
         let mut module = editable("(module (func (call 0)))");
-        plain_mut(&mut module.code.code[0].body.body, 0).kind = InstructionKind::Call { func_idx: 9 };
+        instructions_mut(&mut module)[0].kind = InstructionKind::Call { func_idx: 9 };
         assert_eq!(compile_error(&module), "unknown function 9");
 
         // `i32.add` with nothing beneath it.
         let mut module = editable("(module (func (result i32) (i32.add (i32.const 1) (i32.const 2))))");
-        module.code.code[0].body.body.drain(..2);
+        instructions_mut(&mut module).drain(..2);
         assert_eq!(compile_error(&module), "operand stack underflow");
 
         // `drop` reaching beneath its block for the function's operand.
         let mut module = editable("(module (func (i32.const 1) (drop) (block (nop))))");
-        module.code.code[0].body.body.remove(1);
-        plain_mut(block_mut(&mut module.code.code[0].body.body, 1), 0).kind = InstructionKind::Drop;
+        instructions_mut(&mut module).remove(1);
+        instructions_mut(&mut module)[2].kind = InstructionKind::Drop;
         assert_eq!(compile_error(&module), "operand stack underflow");
     }
 
     #[test]
     fn operand_types_that_disagree_with_validation_are_rejected() {
         let mut module = editable("(module (func (result i32) (i32.add (i32.const 1) (i32.const 2))))");
-        plain_mut(&mut module.code.code[0].body.body, 1).kind = InstructionKind::I64Const { value: 2 };
+        instructions_mut(&mut module)[1].kind = InstructionKind::I64Const { value: 2 };
         assert_eq!(compile_error(&module), "expected I32 operand, found I64");
 
         let mut module = editable("(module (func (result i32) (block (result i32) (i32.const 1))))");
-        let block = block_mut(&mut module.code.code[0].body.body, 0);
-        plain_mut(block, 0).kind = InstructionKind::F32Const { value: 1.0 };
+        instructions_mut(&mut module)[1].kind = InstructionKind::F32Const { value: 1.0 };
         assert_eq!(compile_error(&module), "block end has [F32], expected [I32]");
     }
 
@@ -681,18 +731,35 @@ mod tests {
             "(module (func (result i32)
                (if (result i32) (i32.const 0) (then (unreachable)) (else (i32.const 2)))))",
         );
-        match &mut module.code.code[0].body.body[1] {
-            StructuredInstruction::If { else_branch, .. } => *else_branch = None,
-            other => panic!("expected an if, got {other:?}"),
-        }
+        let removed: Vec<_> = instructions_mut(&mut module).drain(3..5).map(|i| i.kind).collect();
+        assert_eq!(removed, [InstructionKind::Else, InstructionKind::I32Const { value: 2 }]);
         assert_eq!(compile_error(&module), "if without else turns [] into [I32]");
+    }
+
+    #[test]
+    fn blocks_that_do_not_match_their_ends_are_rejected() {
+        let mut module = editable("(module (func (block (nop))))");
+        instructions_mut(&mut module).pop();
+        assert_eq!(compile_error(&module), "function has no end");
+
+        let mut module = editable("(module (func (nop)))");
+        instructions_mut(&mut module).swap(0, 1);
+        assert_eq!(compile_error(&module), "instruction after the end of the function");
+
+        let mut module = editable("(module (func (block (nop))))");
+        instructions_mut(&mut module)[1].kind = InstructionKind::Else;
+        assert_eq!(compile_error(&module), "else without if");
+
+        // An if has one else.
+        let mut module = editable("(module (func (if (i32.const 1) (then) (else (nop)))))");
+        instructions_mut(&mut module)[3].kind = InstructionKind::Else;
+        assert_eq!(compile_error(&module), "else without if");
     }
 
     #[test]
     fn branch_operands_that_disagree_with_validation_are_rejected() {
         let mut module = editable("(module (func (result i32) (block (result i32) (br 0 (i32.const 1)))))");
-        let block = block_mut(&mut module.code.code[0].body.body, 0);
-        plain_mut(block, 0).kind = InstructionKind::I64Const { value: 1 };
+        instructions_mut(&mut module)[1].kind = InstructionKind::I64Const { value: 1 };
         assert_eq!(compile_error(&module), "branch carries [I64], label expects [I32]");
 
         // br_if keeps its operand beneath the condition; remove the operand.
@@ -700,11 +767,11 @@ mod tests {
             "(module (func (result i32)
                (block (result i32) (br_if 0 (i32.const 1) (i32.const 1)))))",
         );
-        block_mut(&mut module.code.code[0].body.body, 0).remove(0);
+        instructions_mut(&mut module).remove(1);
         assert_eq!(compile_error(&module), "branch needs [I32] above depth 0");
 
         let mut module = editable("(module (func (result i32) (return (i32.const 1))))");
-        plain_mut(&mut module.code.code[0].body.body, 0).kind = InstructionKind::F32Const { value: 1.0 };
+        instructions_mut(&mut module)[0].kind = InstructionKind::F32Const { value: 1.0 };
         assert_eq!(compile_error(&module), "branch carries [F32], label expects [I32]");
     }
 
@@ -810,6 +877,34 @@ mod tests {
             ),
             "0: local.get 0\n1: i32.eqz\n2: br_if -> 5 [2, else 2]\n3: i32.const 1\n\
              4: br -> 6 [1] (stack 0, keep 1 values)\n5: i32.const 2\n6: end\n"
+        );
+    }
+
+    #[test]
+    fn dead_code_ends_with_the_block_it_began_in() {
+        // The dead blocks' own ends and elses do not revive the code after them.
+        assert_eq!(
+            listing(
+                "(module (func
+                   (block
+                     (br 0)
+                     (block (loop (nop)) (nop))
+                     (if (i32.const 1) (then (nop)) (else (nop)))
+                     (nop))
+                   (drop (i32.const 1))))"
+            ),
+            "0: br -> 1 [3]\n1: i32.const 1\n2: drop\n3: end\n"
+        );
+        // A then-body that goes dead leaves the else reachable.
+        assert_eq!(
+            listing(
+                "(module (func (param i32)
+                   (if (local.get 0)
+                     (then (return) (if (i32.const 1) (then (nop)) (else (nop))))
+                     (else (drop (i32.const 2))))))"
+            ),
+            "0: local.get 0\n1: i32.eqz\n2: br_if -> 4 [3, else 1]\n3: return\n\
+             4: i32.const 2\n5: drop\n6: end\n"
         );
     }
 

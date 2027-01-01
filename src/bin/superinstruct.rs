@@ -7,8 +7,7 @@
 
 use InstructionKind::*;
 use krasm::parser;
-use krasm::parser::instruction::InstructionKind;
-use krasm::parser::structured::StructuredInstruction;
+use krasm::parser::instruction::{Instruction, InstructionKind};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -87,8 +86,9 @@ fn main() {
     let mut total_instructions = 0usize;
 
     for func_body in &module.code.code {
-        let flattened = func_body.body.flatten();
-        let mnemonics: Vec<String> = flattened.iter().map(|inst| inst.kind.mnemonic().to_string()).collect();
+        let mnemonics: Vec<String> = (func_body.instructions.iter())
+            .map(|inst| inst.kind.mnemonic().to_string())
+            .collect();
         total_instructions += mnemonics.len();
         all_mnemonics.push(mnemonics);
     }
@@ -116,7 +116,7 @@ fn main() {
         println!();
 
         for func_body in &module.code.code {
-            analyse_with_operands(&func_body.body);
+            analyse_with_operands(&func_body.instructions);
         }
     }
 }
@@ -184,47 +184,14 @@ fn print_ngram_analysis(counts: &HashMap<Vec<String>, usize>, n: usize, min_coun
 }
 
 /// Analyse instruction patterns with operand details
-fn analyse_with_operands(function: &parser::structured::StructuredFunction) {
+fn analyse_with_operands(instructions: &[Instruction]) {
     let mut patterns: HashMap<String, usize> = HashMap::new();
 
-    fn visit(inst: &StructuredInstruction, prev: &mut Option<String>, patterns: &mut HashMap<String, usize>) {
-        let current = format_with_operand_pattern(inst);
-
-        if let Some(p) = prev.as_ref() {
-            let pattern = format!("{} → {}", p, current);
-            *patterns.entry(pattern).or_insert(0) += 1;
-        }
-
-        *prev = Some(current);
-
-        // Recurse into nested structures
-        match inst {
-            StructuredInstruction::Plain(_) => {}
-            StructuredInstruction::Block { body, .. } | StructuredInstruction::Loop { body, .. } => {
-                for child in body {
-                    visit(child, prev, patterns);
-                }
-            }
-            StructuredInstruction::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                for child in then_branch {
-                    visit(child, prev, patterns);
-                }
-                if let Some(else_body) = else_branch {
-                    for child in else_body {
-                        visit(child, prev, patterns);
-                    }
-                }
-            }
-        }
-    }
-
-    let mut prev = None;
-    for inst in &function.body {
-        visit(inst, &mut prev, &mut patterns);
+    // `else` and `end` mark structure and do no work of their own.
+    let working = instructions.iter().filter(|inst| !matches!(inst.kind, Else | End));
+    let formatted: Vec<String> = working.map(format_with_operand_pattern).collect();
+    for pair in formatted.windows(2) {
+        *patterns.entry(pair.join(" → ")).or_insert(0) += 1;
     }
 
     // Print top patterns with operands
@@ -237,67 +204,60 @@ fn analyse_with_operands(function: &parser::structured::StructuredFunction) {
 }
 
 /// Format an instruction with operand pattern info
-fn format_with_operand_pattern(inst: &StructuredInstruction) -> String {
-    match inst {
-        StructuredInstruction::Plain(i) => {
-            let mnem = i.kind.mnemonic();
-            match &i.kind {
-                // Show local/global indices as patterns
-                LocalGet { local_idx } => format!("{}[{}]", mnem, local_idx),
-                LocalSet { local_idx } => format!("{}[{}]", mnem, local_idx),
-                LocalTee { local_idx } => format!("{}[{}]", mnem, local_idx),
-                GlobalGet { global_idx } => format!("{}[{}]", mnem, global_idx),
-                GlobalSet { global_idx } => format!("{}[{}]", mnem, global_idx),
+fn format_with_operand_pattern(inst: &Instruction) -> String {
+    let mnem = inst.kind.mnemonic();
+    match &inst.kind {
+        // Show local/global indices as patterns
+        LocalGet { local_idx } => format!("{}[{}]", mnem, local_idx),
+        LocalSet { local_idx } => format!("{}[{}]", mnem, local_idx),
+        LocalTee { local_idx } => format!("{}[{}]", mnem, local_idx),
+        GlobalGet { global_idx } => format!("{}[{}]", mnem, global_idx),
+        GlobalSet { global_idx } => format!("{}[{}]", mnem, global_idx),
 
-                // Show small constants, categorise large ones
-                I32Const { value } => {
-                    if *value >= -128 && *value <= 127 {
-                        format!("{}({})", mnem, value)
-                    } else {
-                        format!("{}(large)", mnem)
-                    }
-                }
-                I64Const { value } => {
-                    if *value >= -128 && *value <= 127 {
-                        format!("{}({})", mnem, value)
-                    } else {
-                        format!("{}(large)", mnem)
-                    }
-                }
-
-                // Show branch depth
-                Br { label_idx } => format!("{}[{}]", mnem, label_idx),
-                BrIf { label_idx } => format!("{}[{}]", mnem, label_idx),
-
-                // Memory operations - show offset pattern
-                I32Load { memarg }
-                | I64Load { memarg }
-                | I32Load8S { memarg }
-                | I32Load8U { memarg }
-                | I32Load16S { memarg }
-                | I32Load16U { memarg } => {
-                    if memarg.offset == 0 {
-                        format!("{}[0]", mnem)
-                    } else {
-                        format!("{}[+]", mnem)
-                    }
-                }
-                I32Store { memarg } | I64Store { memarg } | I32Store8 { memarg } | I32Store16 { memarg } => {
-                    if memarg.offset == 0 {
-                        format!("{}[0]", mnem)
-                    } else {
-                        format!("{}[+]", mnem)
-                    }
-                }
-
-                // Call - show function index
-                Call { func_idx } => format!("{}[{}]", mnem, func_idx),
-
-                _ => mnem.to_string(),
+        // Show small constants, categorise large ones
+        I32Const { value } => {
+            if *value >= -128 && *value <= 127 {
+                format!("{}({})", mnem, value)
+            } else {
+                format!("{}(large)", mnem)
             }
         }
-        StructuredInstruction::Block { .. } => "block".to_string(),
-        StructuredInstruction::Loop { .. } => "loop".to_string(),
-        StructuredInstruction::If { .. } => "if".to_string(),
+        I64Const { value } => {
+            if *value >= -128 && *value <= 127 {
+                format!("{}({})", mnem, value)
+            } else {
+                format!("{}(large)", mnem)
+            }
+        }
+
+        // Show branch depth
+        Br { label_idx } => format!("{}[{}]", mnem, label_idx),
+        BrIf { label_idx } => format!("{}[{}]", mnem, label_idx),
+
+        // Memory operations - show offset pattern
+        I32Load { memarg }
+        | I64Load { memarg }
+        | I32Load8S { memarg }
+        | I32Load8U { memarg }
+        | I32Load16S { memarg }
+        | I32Load16U { memarg } => {
+            if memarg.offset == 0 {
+                format!("{}[0]", mnem)
+            } else {
+                format!("{}[+]", mnem)
+            }
+        }
+        I32Store { memarg } | I64Store { memarg } | I32Store8 { memarg } | I32Store16 { memarg } => {
+            if memarg.offset == 0 {
+                format!("{}[0]", mnem)
+            } else {
+                format!("{}[+]", mnem)
+            }
+        }
+
+        // Call - show function index
+        Call { func_idx } => format!("{}[{}]", mnem, func_idx),
+
+        _ => mnem.to_string(),
     }
 }

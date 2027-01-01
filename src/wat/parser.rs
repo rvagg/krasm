@@ -33,7 +33,6 @@ use crate::parser::module::{
     GlobalSection, GlobalType, Import, ImportSection, Limits, Locals, Memory, MemorySection, Module, RefType,
     SectionPosition, StartSection, TableSection, TableType, TypeSection, ValueType,
 };
-use crate::parser::structure_builder::StructureBuilder;
 use SimdOp::*;
 use std::collections::HashMap;
 use std::fmt;
@@ -964,23 +963,12 @@ fn parse_func(list: SExprList<'_>, ctx: &mut ParseContext) -> Result<(), ParseEr
         }
     }
 
-    // Build function
-    let func_type = ctx
-        .types
-        .get(type_idx as usize)
-        .cloned()
-        .unwrap_or_else(|| FunctionType {
-            parameters: Vec::new(),
-            return_types: Vec::new(),
-        });
-
-    let structured = StructureBuilder::build_function(body, ctx.local_count as usize, func_type.return_types.clone())
-        .map_err(|e| ParseError::new(e.to_string(), list.span))?;
+    body.push(make_end());
 
     ctx.functions.push(Function { ftype_index: type_idx });
     ctx.code.push(FunctionBody {
         locals: Locals::new(compress_locals(&locals)),
-        body: structured,
+        instructions: body,
         position: SectionPosition::new(0, 0),
     });
 
@@ -4006,69 +3994,79 @@ mod tests {
     }
 
     // ====================================================================
-    // Structured control flow via StructureBuilder
+    // Structured control instructions
     // ====================================================================
 
+    /// The instructions of the module's first function.
+    fn instructions(source: &str) -> Vec<InstructionKind> {
+        let module = parse(source).unwrap();
+        let instructions = module.code.code[0].instructions.iter();
+        instructions.map(|instruction| instruction.kind.clone()).collect()
+    }
+
     #[test]
-    fn block_produces_structured_instruction() {
-        use crate::parser::structured::StructuredInstruction;
-        let wat = "(module (func (block (nop))))";
-        let module = parse(wat).unwrap();
-        let body = &module.code.code[0].body.body;
-        assert!(
-            matches!(body[0], StructuredInstruction::Block { .. }),
-            "expected Block, got {:?}",
-            body[0]
+    fn a_body_ends_with_its_own_end() {
+        assert_eq!(instructions("(module (func))"), [InstructionKind::End]);
+    }
+
+    #[test]
+    fn folded_blocks_end_where_their_parentheses_close() {
+        let block_type = BlockType::Value(ValueType::I32);
+        assert_eq!(
+            instructions(
+                "(module (func (result i32)
+                   (block $outer (result i32)
+                     (block $inner (result i32)
+                       (i32.const 42)
+                       (br $outer)))))"
+            ),
+            [
+                InstructionKind::Block { block_type },
+                InstructionKind::Block { block_type },
+                InstructionKind::I32Const { value: 42 },
+                InstructionKind::Br { label_idx: 1 },
+                InstructionKind::End,
+                InstructionKind::End,
+                InstructionKind::End,
+            ]
         );
     }
 
     #[test]
-    fn nested_blocks_structured() {
-        use crate::parser::structured::StructuredInstruction;
-        let wat = "(module (func (result i32)
-            (block $outer (result i32)
-                (block $inner (result i32)
-                    (i32.const 42)
-                    (br $outer)
-                )
-            )
-        ))";
-        let module = parse(wat).unwrap();
-        let body = &module.code.code[0].body.body;
-        assert!(matches!(body[0], StructuredInstruction::Block { .. }));
-        if let StructuredInstruction::Block { body: inner, .. } = &body[0] {
-            assert!(matches!(inner[0], StructuredInstruction::Block { .. }));
-        }
+    fn a_folded_if_follows_its_condition() {
+        assert_eq!(
+            instructions(
+                "(module (func (param i32) (result i32)
+                   (if (result i32) (local.get 0)
+                     (then (i32.const 1))
+                     (else (i32.const 0)))))"
+            ),
+            [
+                InstructionKind::LocalGet { local_idx: 0 },
+                InstructionKind::If {
+                    block_type: BlockType::Value(ValueType::I32)
+                },
+                InstructionKind::I32Const { value: 1 },
+                InstructionKind::Else,
+                InstructionKind::I32Const { value: 0 },
+                InstructionKind::End,
+                InstructionKind::End,
+            ]
+        );
     }
 
     #[test]
-    fn if_else_structured() {
-        use crate::parser::structured::StructuredInstruction;
-        let wat = "(module (func (param i32) (result i32)
-            (if (result i32) (local.get 0)
-                (then (i32.const 1))
-                (else (i32.const 0))
-            )
-        ))";
-        let module = parse(wat).unwrap();
-        let body = &module.code.code[0].body.body;
-        // body[0] is the condition (local.get 0), body[1] is the If
-        assert!(matches!(body[0], StructuredInstruction::Plain(_)));
-        assert!(matches!(
-            body[1],
-            StructuredInstruction::If {
-                else_branch: Some(_),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn loop_structured() {
-        use crate::parser::structured::StructuredInstruction;
-        let wat = "(module (func (loop $l (br $l))))";
-        let module = parse(wat).unwrap();
-        let body = &module.code.code[0].body.body;
-        assert!(matches!(body[0], StructuredInstruction::Loop { .. }));
+    fn a_folded_loop_ends_after_its_body() {
+        assert_eq!(
+            instructions("(module (func (loop $l (br $l))))"),
+            [
+                InstructionKind::Loop {
+                    block_type: BlockType::Empty
+                },
+                InstructionKind::Br { label_idx: 0 },
+                InstructionKind::End,
+                InstructionKind::End,
+            ]
+        );
     }
 }

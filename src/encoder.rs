@@ -41,7 +41,6 @@ use crate::parser::instruction::{Instruction, InstructionKind};
 use crate::parser::module::{
     CustomSection, DataMode, ElementMode, ExportIndex, ExternalKind, Module, Positional, RefType,
 };
-use crate::parser::structured::StructuredInstruction;
 
 // ===========================================================================
 // Error type
@@ -446,47 +445,13 @@ fn encode_data_count_section(buf: &mut Vec<u8>, module: &Module) {
 /// Returns true if any function body contains `memory.init` or `data.drop`,
 /// which require the DataCount section to be present.
 fn code_requires_data_count(module: &Module) -> bool {
-    fn scan_structured(instructions: &[StructuredInstruction]) -> bool {
-        for inst in instructions {
-            match inst {
-                StructuredInstruction::Plain(i) => {
-                    if matches!(
-                        i.kind,
-                        InstructionKind::MemoryInit { .. } | InstructionKind::DataDrop { .. }
-                    ) {
-                        return true;
-                    }
-                }
-                StructuredInstruction::Block { body, .. } | StructuredInstruction::Loop { body, .. } => {
-                    if scan_structured(body) {
-                        return true;
-                    }
-                }
-                StructuredInstruction::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    if scan_structured(then_branch) {
-                        return true;
-                    }
-                    if let Some(else_body) = else_branch
-                        && scan_structured(else_body)
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    for body in &module.code.code {
-        if scan_structured(&body.body.body) {
-            return true;
-        }
-    }
-    false
+    let mut instructions = module.code.code.iter().flat_map(|body| &body.instructions);
+    instructions.any(|instruction| {
+        matches!(
+            instruction.kind,
+            InstructionKind::MemoryInit { .. } | InstructionKind::DataDrop { .. }
+        )
+    })
 }
 
 /// Code section (id 10): function bodies (locals + instructions).
@@ -517,17 +482,9 @@ fn encode_code_section(buf: &mut Vec<u8>, module: &Module) {
             func_buf.extend(vt.emit_bytes());
         }
 
-        // Instructions: flatten structured tree back to linear sequence.
-        // Binary-parsed bodies include a trailing End via StructuredFunction's
-        // end_instruction field; WAT-parsed bodies set it to None. Encode all
-        // flattened instructions, then append the function body terminator
-        // if the structured representation didn't include one.
-        let instructions = body.body.flatten();
-        for inst in &instructions {
-            func_buf.extend(inst.kind.encode());
-        }
-        if body.body.end_instruction.is_none() {
-            func_buf.push(OP_END);
+        // Instructions, ending with the body's own `end`
+        for instruction in &body.instructions {
+            func_buf.extend(instruction.kind.encode());
         }
 
         // Length-prefixed function body

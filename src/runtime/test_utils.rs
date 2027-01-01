@@ -11,7 +11,6 @@ pub mod test {
         Export, ExportIndex, Function, FunctionBody, FunctionType, Limits, Locals, Memory, Module, SectionPosition,
         ValueType,
     };
-    use crate::parser::structure_builder::StructureBuilder;
     use crate::runtime::{RuntimeError, Value};
     use crate::{Store, ValidatedModule};
 
@@ -53,10 +52,8 @@ pub mod test {
         }
 
         fn module(&self) -> Module {
-            let mut body = self.instructions.clone();
-            body.push(make_instruction(InstructionKind::End));
-            let body = StructureBuilder::build_function(body, 0, self.return_types.clone())
-                .expect("Structure building should succeed");
+            let mut instructions = self.instructions.clone();
+            instructions.push(make_instruction(InstructionKind::End));
 
             let mut module = Module::new("test");
             module.types.types.push(FunctionType {
@@ -66,7 +63,7 @@ pub mod test {
             module.functions.functions.push(Function { ftype_index: 0 });
             module.code.code.push(FunctionBody {
                 locals: Locals::empty(),
-                body,
+                instructions,
                 position: SectionPosition::new(0, 0),
             });
             module.memory.memory.extend(self.memory.map(|limits| Memory { limits }));
