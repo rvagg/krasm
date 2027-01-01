@@ -11,11 +11,11 @@
       "licence": "Apache-2.0 WITH LLVM-exception"
     },
     "wasmi": {
-      "version": "2.0.0",
+      "version": "2.0.6",
       "crate": "wasmi_cli",
-      "url": "https://static.crates.io/crates/wasmi_cli/wasmi_cli-2.0.0.crate",
-      "archive": "wasmi_cli-2.0.0.crate",
-      "sha256": "cf3578023212857ec62be6bc82a2e1fca755b2738b6f8aa90339691197324f4f",
+      "url": "https://static.crates.io/crates/wasmi_cli/wasmi_cli-2.0.6.crate",
+      "archive": "wasmi_cli-2.0.6.crate",
+      "sha256": "de07397f236ec88ed30b90d841cda2e03c12829f305e95d825ef04bb922a3da9",
       "licence": "MIT OR Apache-2.0",
       "builds": {
         "tail": [
